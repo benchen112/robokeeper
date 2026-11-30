@@ -31,7 +31,7 @@
 #define DIR_PIN  28  // To DSY-1200RS Pin 11 (SIGH+)
 
 const float DT = 0.001f;                // 1 kHz loop (1 ms)
-const float GEAR_RATIO = 1.0f;         // CHANGED TO 1 FOR TEST, 10:1 Gearbox reduction, 3.14 radians of goalie equals 31.4 radians of motor
+const float GEAR_RATIO = 10.0f;         // 10:1 Gearbox reduction, 3.14 radians of goalie equals 31.4 radians of motor
 const float MAX_ACCEL = 251.328f;       // Motor acceleration (rad/s^2), THIS WILL BE HOW WE CHANGE DIFFICULTY LEVELS
 const float MAX_MOTOR_SPEED = 62.832f;  // Hardware speed limit (rad/s -> 600 RPM)
 
