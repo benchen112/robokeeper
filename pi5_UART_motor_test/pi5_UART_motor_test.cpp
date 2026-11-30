@@ -36,9 +36,9 @@
 #define UART_TX_PIN 0
 #define UART_RX_PIN 1
 
-// Match the working test_motor wiring through the 3.3V-to-5V level shifter.
-#define STEP_PIN 26  // Pico physical pin 31 -> DSY-1200RS pin 9 (PULSE+)
-#define DIR_PIN  27  // Pico physical pin 32 -> DSY-1200RS pin 11 (SIGH+)
+// Same step/dir pins as toss_motion_control, through the 3.3V-to-5V level shifter.
+#define STEP_PIN 27  // Pico physical pin 32 -> DSY-1200RS pin 9 (PULSE+)
+#define DIR_PIN  28  // Pico physical pin 34 -> DSY-1200RS pin 11 (SIGH+)
 #define LED_PIN  25  // Onboard LED toggles whenever a valid UART angle arrives
 
 const float DT = 0.001f;                // 1 kHz loop (1 ms)

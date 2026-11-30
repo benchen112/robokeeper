@@ -1,8 +1,11 @@
 """Drive the goalie stepper through a Pico 2 over the Pi 5's hardware UART.
 
-The Pico runs pi5_UART_motor_test/ firmware. Each command is one line holding
-an absolute arm angle in RADIANS (0 = center); this class takes degrees, like
-``ServoArm``, and converts them. Wiring (3.3 V on both sides, no level shifter):
+The Pico runs toss_motion_control/ firmware (the main one), or
+pi5_UART_motor_test/ to debug the link (same pins, plus replies and an LED that
+toggles per accepted angle). Each command is one line holding an absolute arm
+angle in RADIANS (0 = center); this class takes degrees, like ``ServoArm``, and
+converts them. Both firmwares step on GP27 (Pico pin 32) and set direction on
+GP28 (pin 34). Wiring (3.3 V on both sides, no level shifter):
 
     Pi 5 GPIO14 TXD (pin 8)  -> Pico GP1 RX (pin 2)
     Pi 5 GPIO15 RXD (pin 10) <- Pico GP0 TX (pin 1)   (replies)
@@ -11,9 +14,9 @@ an absolute arm angle in RADIANS (0 = center); this class takes degrees, like
 Enable the UART once on the Pi 5: add ``dtparam=uart0=on`` to
 /boot/firmware/config.txt and reboot; it appears as /dev/ttyAMA0.
 
-The Pico answers each line with OK <rad>, BUSY or ERR, then AT when it reaches
-the target and DONE when it is back at 0. The current test firmware holds
-5 s at the target, returns to 0 by itself and ignores commands until DONE.
+Both firmwares currently hold 5 s at the target, return to 0 by themselves
+and silently ignore angles until then. Only pi5_UART_motor_test replies: OK
+<rad>, BUSY or ERR per line, then AT at the target and DONE back at 0.
 """
 
 import logging
@@ -23,7 +26,7 @@ import time
 
 
 class PicoMotor:
-    """Angle commands to the Pico. ``dry_run`` only logs, for laptops.
+    """Angle commands to the Pico (115200 baud). ``dry_run`` only logs, for laptops.
 
     ``invert`` flips the direction if positive angles turn the wrong way.
     ``on_reply`` is called with each reply line from the Pico (reader thread).
