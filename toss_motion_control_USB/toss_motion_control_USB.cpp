@@ -31,8 +31,8 @@ const float MAX_MOTOR_SPEED = 62.832f;  // 600 RPM -> 360 deg/s at the 10:1 arm
 const float MAX_ARM_SPEED_DEG_S = (MAX_MOTOR_SPEED / GEAR_RATIO) * (180.0f / (float)M_PI);
 const float RETURN_ARM_SPEED_DEG_S = 90.0f / 8.0f; // 11.25 deg/s gentle return
 
-// Hard Software Limits: +/- 72 deg for test (change to 90.0f later)
-const float MAX_ARM_ANGLE_DEG = 72.0f;
+// Hard Software Limits: +/- 65 deg for test (change to 90.0f later)
+const float MAX_ARM_ANGLE_DEG = 65.0f;
 const float DEG_TO_RAD = (float)M_PI / 180.0f;
 const float MAX_ARM_ANGLE_RAD = MAX_ARM_ANGLE_DEG * DEG_TO_RAD;
 
@@ -193,7 +193,7 @@ int64_t motion_alarm_callback(alarm_id_t, void *) {
 // ==========================================
 void print_banner() {
     printf("\r\n=== Goalie Arm Speed & Accel Test ===\r\n");
-    printf("Move (deg):  type %.1f to %.1f (e.g. 45, -72)\r\n",
+    printf("Move (deg):  type %.1f to %.1f (e.g. 45, -65)\r\n",
            -MAX_ARM_ANGLE_DEG, MAX_ARM_ANGLE_DEG);
     printf("Accel:       'a <rad/s^2>' (%.0f to %.0f, current: %.1f)\r\n",
            MIN_ALLOWED_ACCEL, MAX_ALLOWED_ACCEL, outbound_accel);
