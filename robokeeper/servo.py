@@ -18,8 +18,12 @@ import threading
 
 def arm_angle_deg(crossing_x_m, crossing_height_m, model, *, pivot_x_m=0.0,
                   pivot_height_m=0.3, ball_radius_m=0.11, limit_deg=90.0):
-    """Arm angle (0 = straight down, + toward +X) to point at the ball center."""
-    target_height = ball_radius_m if model == "rolling" else crossing_height_m + ball_radius_m
+    """Arm angle (0 = straight down, + toward +X) to point at the ball center.
+
+    A ball in the air predicted to cross below the ground has bounced first:
+    aim at a ball on the ground there.
+    """
+    target_height = ball_radius_m + (0.0 if model == "rolling" else max(0.0, crossing_height_m))
     angle = math.degrees(math.atan2(crossing_x_m - pivot_x_m, pivot_height_m - target_height))
     return max(-limit_deg, min(limit_deg, angle))
 

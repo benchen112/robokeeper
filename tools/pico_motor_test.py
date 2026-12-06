@@ -52,11 +52,17 @@ def main():
     try:
         if not args.dry_run:
             print(f"Connected to {motor.port} ({args.firmware} firmware)")
-            time.sleep(0.3)  # let the USB firmware print its banner first
-        for value, setter in ((args.accel, motor.set_accel), (args.speed, motor.set_speed)):
-            if value is not None:
-                setter(value)
-                time.sleep(0.2)
+        if args.firmware == "usb":
+            # Checks the Pico answers, and confirms the accel and speed if given.
+            info = motor.connect(accel=args.accel, speed=args.speed)
+            motor.limit_deg = min(args.limit_deg, info["limit_deg"])
+            print(f"Pico ready: limit +/-{info['limit_deg']:g} deg, accel {info.get('accel')} "
+                  f"rad/s^2, speed cap {info.get('speed')} deg/s")
+        else:
+            for value, setter in ((args.accel, motor.set_accel), (args.speed, motor.set_speed)):
+                if value is not None:
+                    setter(value)
+                    time.sleep(0.2)
         if args.angles:
             for angle in args.angles:
                 motor.state = "sent"
@@ -93,6 +99,8 @@ def main():
             print(f"-> {motor.move(angle):+.1f} deg")
     except (KeyboardInterrupt, EOFError):
         print()
+    except RuntimeError as exc:
+        print(f"Error: {exc}")
     finally:
         motor.close()
 

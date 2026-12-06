@@ -27,6 +27,23 @@ Add --servo to aim an arm (SG90 on GPIO18 = header pin 12) at the predicted
 crossing: it moves on every new prediction and returns to center afterwards.
 Check its direction first with tools/servo_test.py.
 
+Add --pico to block with the goalie arm on the Pico 2 (toss_motion_control_USB
+on the Pi's USB). The firmware takes ONE angle per shot (it ignores commands
+until it has held 3 s and returned to 0), so the keeper commits once per kick
+(robokeeper/commit.py): as soon as the predicted crossing has held still
+within --commit-tolerance-ft for --commit-settle-s, or, failing that, at the
+last moment the arm can still get there (its travel time from the firmware's
+motion profile at --pico-accel, plus --commit-margin-s). At startup the Pi
+sets the Pico's acceleration (--pico-accel, rad/s^2) and speed cap and waits
+for the Pico to confirm them, so a bad cable or wrong firmware shows up before
+the camera starts. --pico-max-deg limits the arm angle (up to the firmware's
+72 deg). The arm pivot is
+--servo-x-m / --servo-height-m. Check the direction first with
+tools/pico_motor_test.py (+ should swing toward the camera's right):
+
+    python3 live_keeper.py --ball dodgeball --pico --pico-accel 300 --pico-max-deg 60 --servo-height-m 0.6
+    python3 live_keeper.py --video <clip>.avi --autostart --no-serve --ball dodgeball --pico-dry-run
+
 Headless (tracking only, for timing on the Pi): no web page, preview or
 recording. Press Enter in the terminal to arm a kick (q + Enter to quit); every
 new prediction prints the servo angle and crossing point, and each result
@@ -82,10 +99,13 @@ import numpy as np
 
 from camera_stream import Handler
 from robokeeper.balls import BALLS
+from robokeeper.commit import (FIRMWARE_ACCEL_RAD_S2, FIRMWARE_LIMIT_DEG,
+                               FIRMWARE_MAX_ARM_DEG_S, CommitPolicy, ShotCommitter, move_time_s)
 from robokeeper.cooler import FanBoost, cpu_temp_c
 from robokeeper.exposure import (add_exposure_arguments, check_exposure_arguments,
                                  open_calibrated_camera)
 from robokeeper.live import KickSession
+from robokeeper.pico_motor import PicoMotor
 from robokeeper.run_folders import labelled_path, parse_measurement, session_folder
 from robokeeper.servo import ServoArm, arm_angle_deg
 from robokeeper.stereo import PreviewBuffer, clip_swaps_eyes, split_stereo
@@ -140,9 +160,12 @@ class ReplaySource:
 
 
 class LiveKeeper:
-    def __init__(self, source, calibration, args, servo=None):
+    def __init__(self, source, calibration, args, servo=None, pico=None):
         self.source = source
         self.servo = servo
+        self.pico = pico  # one committed angle per kick (robokeeper/commit.py)
+        self.committer = None
+        self.pico_busy_until = 0.0  # monotonic time the arm should be back at 0
         self.servo_timer = None
         self.servo_moves = []  # (seconds since Start, angle, predicted seconds to cross)
         self.aimed = None  # the crossing the servo was last pointed at
@@ -195,7 +218,12 @@ class LiveKeeper:
             self.skipped, self.first_ts, self.last_ts = 0, None, None
             self.session = KickSession(self.calibration, max_wait_s=self.args.max_wait_s,
                                        aim=self._aim, drag_per_m=self.args.drag_per_m)
+            if self.pico and not self.pico_ready():
+                return False, (f"The arm is still out or returning (about "
+                               f"{self.pico_busy_until - time.monotonic():.0f} s more)")
             self.servo_moves, self.aimed = [], None
+            if self.pico:
+                self.committer = ShotCommitter(self._aim, self._arm_travel_s, self.commit_policy())
             if self.servo:
                 if self.servo_timer:
                     self.servo_timer.cancel()
@@ -216,6 +244,38 @@ class LiveKeeper:
                              pivot_height_m=self.args.servo_height_m,
                              ball_radius_m=self.args.ball_radius_m,
                              limit_deg=self.args.servo_limit_deg)
+
+    def commit_policy(self):
+        a = self.args
+        return CommitPolicy(tolerance_m=a.commit_tolerance_ft * 0.3048, settle_s=a.commit_settle_s,
+                            margin_s=a.commit_margin_s)
+
+    def _arm_travel_s(self, angle_deg):
+        return move_time_s(angle_deg, self.args.pico_accel, self.args.pico_speed)
+
+    def pico_ready(self):
+        """True once the arm is back at 0 (the firmware answers Busy until then)."""
+        return self.pico.state == "DONE" or time.monotonic() >= self.pico_busy_until
+
+    def _commit_shot(self, session, timestamp):
+        """Send the one angle for this kick when the committer decides. Caller holds the lock."""
+        if self.committer is None or self.committer.commit is not None:
+            return
+        crossing = session.prediction[0] if session.prediction else None
+        commit = self.committer.update(timestamp, crossing)
+        if commit is None:
+            return
+        print(f"  >>> COMMIT arm {commit.angle_deg:+6.1f} deg ({commit.reason}) at t "
+              f"{timestamp - session.start:6.3f} s, {commit.time_to_cross_s:.3f} s before the crossing "
+              f"(arm needs {commit.move_time_s:.3f} s): x {m_ft(commit.crossing.x_m)}, "
+              f"height {m_ft(commit.crossing.height_m)}, {commit.crossing.model}", flush=True)
+        try:
+            self.pico.move(commit.angle_deg)
+        except Exception:  # keep tracking; the run file still records the decision
+            logging.exception("Sending the angle to the Pico failed")
+        # Out, hold 3 s, back at 11.25 deg/s; plus slack for the return's ramps.
+        self.pico_busy_until = (time.monotonic() + commit.move_time_s + 3.0
+                                + abs(commit.angle_deg) / 11.25 + 1.0)
 
     def _point_servo(self, session, timestamp):
         """Move the arm whenever the prediction changes. Caller holds the lock."""
@@ -254,6 +314,9 @@ class LiveKeeper:
                 "state": session.state if session and not session.finished else "idle",
                 "servo": None if not self.servo else {"angle_deg": self.servo.angle,
                                                       "dry_run": self.servo.dry_run},
+                "pico": None if not self.pico else {"state": self.pico.state,
+                                                    "ready": self.pico_ready(),
+                                                    "dry_run": self.pico.dry_run},
                 "session": session.summary() if session else None,
                 "stats": self._stats(),
                 "history": list(self.history),
@@ -283,6 +346,12 @@ class LiveKeeper:
         summary["stats"] = self._stats()
         summary["finished_at"] = datetime.now().isoformat(timespec="seconds")
         summary["servo_moves"] = list(self.servo_moves)
+        commit = self.committer.commit if self.committer else None
+        if self.pico:
+            summary["commit"] = commit.as_json(session.start) if commit else None
+        if self.committer and commit is None:
+            logging.info("No angle sent: %s", "no prediction" if not summary["crossing"]
+                         else "the ball was not tracked long enough")
         summary["ball"] = {"name": self.args.ball, "radius_m": self.args.ball_radius_m,
                            "drag_per_m": self.args.drag_per_m,
                            "appearance_model": (None if self.args.no_appearance_verifier
@@ -338,6 +407,9 @@ class LiveKeeper:
                                            "stats": summary["stats"],
                                            "recording": summary.get("recording"),
                                            "servo_moves": summary["servo_moves"],
+                                           "commit": summary.get("commit"),
+                                           "commit_policy": (vars(self.committer.policy)
+                                                             if self.committer else None),
                                            "timings_ms": [round(t, 1) for t in self.timings],
                                            "stage_summary": stages,
                                            "stage_ms": self.breakdown,
@@ -465,6 +537,7 @@ class LiveKeeper:
                     self.snapshot = (views, results)
                     done = session.update(timestamp, *results)
                     self._point_servo(session, timestamp)
+                    self._commit_shot(session, timestamp)
                     if done:
                         self._complete(session)
         except Exception as exc:  # keep the page up to report it
@@ -559,7 +632,8 @@ async function poll() {
   } else $('live').textContent = '';
   const last = s.history[0];
   const moves = last && last.servo_moves && last.servo_moves.length ? `<br>Servo moved ${last.servo_moves.length}× · first at ${last.servo_moves[0][1]}°, ${last.servo_moves[0][2].toFixed(2)} s before the predicted crossing · final ${last.servo_moves.at(-1)[1]}°` : '';
-  if (last) $('result').innerHTML = `<b>${last.reason}</b> · ${last.finished_at}<br>` + crossingText(last.crossing) + moves +
+  const sent = last && last.commit ? `<br><b>Arm sent to ${last.commit.angle_deg}°</b> (${last.commit.reason}) ${last.commit.time_to_cross_s.toFixed(2)} s before the crossing; it needed ${last.commit.move_time_s.toFixed(2)} s` : (last && 'commit' in last ? '<br><b>No angle sent</b>' : '');
+  if (last) $('result').innerHTML = `<b>${last.reason}</b> · ${last.finished_at}<br>` + crossingText(last.crossing) + sent + moves +
      '<br><span class="muted">' + stats(last.stats) + '</span>';
   $('history').innerHTML = s.history.map(h => `<tr><td>${h.finished_at.slice(11)}</td><td>${h.reason}</td>
     <td>${h.crossing ? m(h.crossing.x_m) : '–'}</td><td>${h.crossing ? m(h.crossing.height_m) : '–'}</td>
@@ -632,6 +706,39 @@ class KeeperHandler(Handler):
         pass  # status polling would flood the terminal
 
 
+def connect_pico(args):
+    """Open the Pico, set accel and speed, check it answers; before the camera starts."""
+    pico = PicoMotor(args.pico_port, invert=args.pico_invert, dry_run=not args.pico,
+                     on_reply=lambda text: logging.info("Pico: %s", text))
+    atexit.register(pico.close)
+    if not pico.dry_run:
+        logging.info("Pico on %s", pico.port)
+    info = pico.connect(accel=args.pico_accel, speed=args.pico_speed)
+    firmware_limit = info["limit_deg"]
+    if args.pico_max_deg is None:
+        args.pico_max_deg = firmware_limit
+    elif not 0 < args.pico_max_deg <= firmware_limit:
+        raise ValueError(f"--pico-max-deg {args.pico_max_deg:g}: the Pico firmware allows up to "
+                         f"{firmware_limit:g} (MAX_ARM_ANGLE_DEG in toss_motion_control_USB.cpp; "
+                         "raise it there and reflash to go further)")
+    pico.limit_deg = args.servo_limit_deg = args.pico_max_deg
+    # Travel times use what the Pico confirmed.
+    args.pico_accel, args.pico_speed = info["accel"], info["speed"]
+    logging.info("Pico arm%s ready: max +/-%.0f deg, motor accel %g rad/s^2 (arm %g), speed cap "
+                 "%g deg/s; a 30 deg move takes %.2f s, %.0f deg %.2f s. Pivot %.2f m up, %+.2f m "
+                 "sideways. One angle per kick: early once predictions hold within %.2f ft for "
+                 "%.2f s, else %.2f s before the arm's deadline", " (dry run)" if pico.dry_run else "",
+                 args.pico_max_deg, args.pico_accel, args.pico_accel / 10, args.pico_speed,
+                 move_time_s(30, args.pico_accel, args.pico_speed), args.pico_max_deg,
+                 move_time_s(args.pico_max_deg, args.pico_accel, args.pico_speed),
+                 args.servo_height_m, args.servo_x_m, args.commit_tolerance_ft,
+                 args.commit_settle_s, args.commit_margin_s)
+    if args.pico_accel < 100:
+        logging.warning("Motor accel %g rad/s^2 is slow: the arm must be sent early, so aims are "
+                        "rougher. Try --pico-accel 300 if the arm can take it", args.pico_accel)
+    return pico
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -694,6 +801,33 @@ def main():
                        help="Ball radius (default from --ball: soccer 0.11 m, dodgeball 0.105 m)")
     servo.add_argument("--servo-return-s", type=float, default=3.0,
                        help="Return to center this long after a result (-1 = stay)")
+    pico = parser.add_argument_group(
+        "pico (goalie arm on toss_motion_control_USB; pivot from --servo-x-m/--servo-height-m)")
+    pico.add_argument("--pico", action="store_true",
+                      help="Send one committed arm angle per kick to the Pico over USB")
+    pico.add_argument("--pico-dry-run", action="store_true",
+                      help="Decide and log the committed angle without a Pico (laptop/replay)")
+    pico.add_argument("--pico-port", help="Serial port (default: the Pico's USB port)")
+    pico.add_argument("--pico-invert", action="store_true",
+                      help="Flip the direction (see tools/pico_motor_test.py)")
+    pico.add_argument("--pico-accel", type=float, default=FIRMWARE_ACCEL_RAD_S2,
+                      help="Motor acceleration, rad/s^2 (1-500), set on the Pico at startup; the "
+                           "arm gets 1/10 of it through the gearbox. Also sets the arm travel "
+                           "time behind the commit deadline. Default: the firmware's power-up "
+                           f"{FIRMWARE_ACCEL_RAD_S2:g}, which is slow (30 deg takes 0.9 s)")
+    pico.add_argument("--pico-speed", type=float, default=FIRMWARE_MAX_ARM_DEG_S,
+                      help="Arm speed cap, deg/s (5-360), set on the Pico at startup")
+    pico.add_argument("--pico-max-deg", type=float,
+                      help="Largest arm angle to send either way, degrees (default and maximum: "
+                           f"the firmware's limit, {FIRMWARE_LIMIT_DEG:g} in "
+                           "toss_motion_control_USB.cpp MAX_ARM_ANGLE_DEG)")
+    pico.add_argument("--commit-tolerance-ft", type=float, default=0.5,
+                      help="Commit early once predictions agree within this (lateral, and height "
+                           "in the air)")
+    pico.add_argument("--commit-settle-s", type=float, default=CommitPolicy.settle_s,
+                      help="... for this long")
+    pico.add_argument("--commit-margin-s", type=float, default=CommitPolicy.margin_s,
+                      help="Latest commit = arm travel time + this before the crossing")
     parser.add_argument("--host", default="0.0.0.0")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--preview-fps", type=float, default=8, help="Preview rate while idle")
@@ -710,6 +844,8 @@ def main():
     if args.no_serve and not args.headless and not (args.video and args.autostart):
         parser.error("--no-serve is for replay with --video --autostart")
     args.no_serve = args.no_serve or args.headless
+    if (args.pico or args.pico_dry_run) and (args.servo or args.servo_dry_run):
+        parser.error("use either --pico or --servo for the arm, not both")
     ball = BALLS[args.ball]
     if args.ball_radius_m is None:
         args.ball_radius_m = ball.radius_m
@@ -727,6 +863,7 @@ def main():
     logging.info("Ball: %s, radius %.3f m, air drag %.3f/m, appearance model %s", args.ball,
                  args.ball_radius_m, args.drag_per_m,
                  "off" if args.no_appearance_verifier else Path(args.appearance_model).name)
+    pico = connect_pico(args) if args.pico or args.pico_dry_run else None
     fan = None if args.video or args.no_fan else FanBoost()
     if fan and fan.start():
         atexit.register(fan.close)  # also when startup fails before the finally below
@@ -757,7 +894,7 @@ def main():
         logging.info("Servo on GPIO%d%s: shaft %.2f m up, %+.2f m sideways; ball radius %.2f m",
                      args.servo_pin, " (dry run)" if arm.dry_run else "", args.servo_height_m,
                      args.servo_x_m, args.ball_radius_m)
-    keeper = LiveKeeper(source, calibration, args, arm)
+    keeper = LiveKeeper(source, calibration, args, arm, pico)
     preview = server = None
     try:
         if not args.no_serve:
@@ -796,6 +933,8 @@ def main():
             if keeper.servo_timer:
                 keeper.servo_timer.cancel()
             arm.close()
+        if pico:
+            pico.close()
         if keeper.encode_pool:
             keeper.encode_pool.shutdown()
         if fan:

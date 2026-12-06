@@ -16,6 +16,11 @@ class ArmAngleTests(unittest.TestCase):
         self.assertEqual(arm_angle_deg(0.3, 0.6, "airborne"), 90.0)
         self.assertEqual(arm_angle_deg(2.0, 0.0, "rolling", limit_deg=60), 60.0)
 
+    def test_ball_predicted_below_ground_is_aimed_on_the_ground(self):
+        # A chip whose arc crosses the plane below the floor bounced first.
+        self.assertAlmostEqual(arm_angle_deg(0.3, -0.8, "airborne"),
+                               arm_angle_deg(0.3, 0.0, "rolling"))
+
     def test_dry_run_servo_tracks_requested_angle(self):
         arm = ServoArm(dry_run=True, limit_deg=80)
         arm.move(120)
