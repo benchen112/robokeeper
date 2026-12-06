@@ -1,0 +1,17 @@
+kick,shot_type,measured_x_ft,measured_height_ft,predicted_x_ft,predicted_height_ft,error_x_ft,error_height_ft,error_total_ft,ball_speed_mps,ball_speed_mph,prediction_lead_time_s,prediction_model,samples_used,test,run_file
+left1,ground,-4.20,0.36,-3.36,0.54,+0.84,+0.18,0.86,22.0,49.3,0.082,rolling,16,1_fast_ground_two_threads,left1_x-4.2ft__kick_20261108_152413.json
+right1,ground,4.00,0.36,3.68,0.34,-0.32,-0.02,0.32,15.7,35.0,0.147,rolling,14,1_fast_ground_two_threads,right1_x+4.0ft__kick_20261108_152245.json
+right2,ground,3.80,0.36,3.15,0.49,-0.65,+0.13,0.66,20.6,46.2,0.111,rolling,11,1_fast_ground_two_threads,right2_x+3.8ft__kick_20261108_152342.json
+left1,ground,-4.50,0.36,-4.66,0.42,-0.16,+0.06,0.17,20.4,45.7,0.136,rolling,13,2_fast_ground_sequential_eyes,left1_x-4.5ft__kick_20261108_160910.json
+left2,ground,-4.20,0.36,-4.34,0.38,-0.14,+0.02,0.14,17.2,38.6,0.155,rolling,13,2_fast_ground_sequential_eyes,left2_x-4.2ft__kick_20261108_161119.json
+right1,ground,6.00,0.36,5.26,0.34,-0.74,-0.02,0.74,18.4,41.1,0.233,rolling,10,2_fast_ground_sequential_eyes,right1_x+6.0ft__kick_20261108_160013.json
+right2,ground,4.70,0.36,5.21,0.26,+0.51,-0.10,0.52,16.3,36.4,0.211,rolling,10,2_fast_ground_sequential_eyes,right2_x+4.7ft__kick_20261108_160159.json
+center1,chip,0.00,4.80,-0.25,4.67,-0.25,-0.13,0.28,13.4,29.9,0.311,airborne,15,4_chips_left_center_right,center1_x+0.0ft_height4.8ft__kick_20261108_171352.json
+center2,chip,-0.90,4.00,-1.01,4.17,-0.11,+0.17,0.20,12.2,27.2,0.342,airborne,23,4_chips_left_center_right,center2_x-0.9ft_height4.0ft__kick_20261108_171433.json
+center3,chip,1.00,7.50,1.16,7.60,+0.16,+0.10,0.19,12.1,27.0,0.477,airborne,16,4_chips_left_center_right,center3_x+1.0ft_height7.5ft__kick_20261108_171520.json
+left1,chip,-4.50,2.40,-4.28,2.29,+0.22,-0.11,0.25,12.0,26.9,0.255,airborne,25,4_chips_left_center_right,left1_x-4.5ft_height2.4ft__kick_20261108_164940.json
+left3,chip,-4.00,3.30,-3.82,3.70,+0.18,+0.40,0.44,12.3,27.5,0.451,airborne,16,4_chips_left_center_right,left3_x-4.0ft_height3.3ft__kick_20261108_165516.json
+left4,chip,-4.80,3.40,-4.91,3.77,-0.11,+0.37,0.39,11.9,26.6,0.385,airborne,24,4_chips_left_center_right,left4_x-4.8ft_height3.4ft__kick_20261108_165607.json
+right1,chip,3.50,4.20,3.39,4.42,-0.11,+0.22,0.25,11.5,25.7,0.398,airborne,22,4_chips_left_center_right,right1_x+3.5ft_height4.2ft__kick_20261108_172604.json
+right3,chip,3.80,4.00,3.84,3.55,+0.04,-0.45,0.45,9.5,21.2,0.45,airborne,13,4_chips_left_center_right,right3_x+3.8ft_height4.0ft__kick_20261108_172828.json
+right5,chip,4.00,3.50,3.54,3.71,-0.46,+0.21,0.51,15.1,33.7,0.244,airborne,18,4_chips_left_center_right,right5_x+4.0ft_height3.5ft__kick_20261108_173024.json

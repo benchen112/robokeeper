@@ -8,10 +8,15 @@ per prediction, joined by the error. Ground shots measured with x only are
 placed at ball-center height (0.36 ft).
 
     python3 tools/goal_face_chart.py runs/2026-11-08 \
-        --output tracking_review/2026-11-08/goal_face.png
+        --output tracking_review/2026-11-08/goal_face.png \
+        --csv tracking_review/2026-11-08/goal_face_data.csv
+
+--csv also writes the plotted numbers (one row per kick, opens in Google
+Sheets/Excel) plus each prediction's speed, lead time and source run file.
 """
 
 import argparse
+import csv
 import json
 from pathlib import Path
 import statistics
@@ -53,6 +58,8 @@ def load_kicks(folders):
                 "measured": (measured["x_ft"], measured["height_ft"] if chip else BALL_RADIUS_FT),
                 # Tracker height 0 = rolling-ball center; add the radius for height above the floor.
                 "predicted": (crossing["x_m"] / FT, crossing["height_m"] / FT + BALL_RADIUS_FT),
+                "crossing": crossing,
+                "path": path,
             })
     return kicks
 
@@ -113,10 +120,33 @@ def draw(kicks, output, title):
     return errors
 
 
+def write_csv(kicks, errors, output):
+    """One row per plotted kick, in feet like the chart (error = chart line length)."""
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with open(output, "w", newline="") as f:
+        out = csv.writer(f)
+        out.writerow(["kick", "shot_type", "measured_x_ft", "measured_height_ft",
+                      "predicted_x_ft", "predicted_height_ft", "error_x_ft", "error_height_ft",
+                      "error_total_ft", "ball_speed_mps", "ball_speed_mph",
+                      "prediction_lead_time_s", "prediction_model", "samples_used",
+                      "test", "run_file"])
+        for k, e in zip(kicks, errors):
+            (mx, mh), (px, ph), c = k["measured"], k["predicted"], k["crossing"]
+            speed = c.get("speed_mps")
+            out.writerow([k["name"], "chip" if k["chip"] else "ground",
+                          f"{mx:.2f}", f"{mh:.2f}", f"{px:.2f}", f"{ph:.2f}",
+                          f"{px - mx:+.2f}", f"{ph - mh:+.2f}", f"{e:.2f}",
+                          "" if speed is None else f"{speed:.1f}",
+                          "" if speed is None else f"{speed * 2.23694:.1f}",
+                          c.get("time_to_cross_s", ""), c.get("model", ""),
+                          c.get("samples_used", ""), k["path"].parent.name, k["path"].name])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("folders", nargs="+", type=Path)
     parser.add_argument("--output", type=Path, default=Path("tracking_review/goal_face.png"))
+    parser.add_argument("--csv", type=Path, help="Also write the plotted data to this CSV")
     parser.add_argument("--title", default="Where the ball crossed vs. where we predicted")
     args = parser.parse_args()
     kicks = load_kicks(args.folders)
@@ -128,6 +158,9 @@ def main():
               f"{k['measured'][1]:4.2f}  predicted {k['predicted'][0]:+5.2f},{k['predicted'][1]:4.2f}  "
               f"error {e:.2f} ft")
     print(f"Saved {args.output}")
+    if args.csv:
+        write_csv(kicks, errors, args.csv)
+        print(f"Saved {args.csv}")
 
 
 if __name__ == "__main__":
