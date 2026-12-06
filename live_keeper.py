@@ -659,7 +659,7 @@ def main():
                              "(robokeeper/balls.py)")
     parser.add_argument("--drag-per-m", type=float,
                         help="Air drag k (deceleration k * speed^2) for the prediction; default "
-                             "from --ball (dodgeball 0.04, soccer 0 = constant velocity)")
+                             "from --ball (dodgeball 0.06, soccer 0 = constant velocity)")
     parser.add_argument("--appearance-model", type=Path,
                         help="Appearance classifier file (default: the --ball's, in robokeeper/models)")
     parser.add_argument("--no-appearance-verifier", action="store_true",

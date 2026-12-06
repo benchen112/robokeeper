@@ -28,6 +28,21 @@ right as seen from the camera, from the midpoint between the lenses) to check:
 
     python3 tools/calibrate_stereo.py roll recordings/stereo/kick_a.avi:-1.05 kick_b.avi
 
+``distances``: the most accurate fit without a checkerboard, needed once per
+camera mounting (redo it if the two cameras move relative to each other, are
+refocused or re-mounted). Put the ball on the floor at tape-measured spots
+straight out from the camera bar (from the point midway between the lenses)
+and record ~2 s of each with record_stereo.py, named by the spot:
+z<distance>ft_x0 straight ahead, z<distance>ft_xL<feet>ft / _xR<feet>ft to
+the cameras' left / right. E.g. 10, 15, 20 and 25 ft ahead, plus 3 ft left
+and right at 25 ft:
+
+    python3 tools/calibrate_stereo.py distances recordings/stereo/2026-12-05/5_calib_distance \
+        --ball dodgeball
+
+Roll refits keep a distance-fitted disparity offset (the ball's size is a
+biased ruler for it); pass --refit-disparity-offset to refit it anyway.
+
 All write a StereoCalibration JSON (default calibration/stereo.json).
 """
 
@@ -35,6 +50,7 @@ import argparse
 import json
 import logging
 from pathlib import Path
+import re
 import sys
 import time
 from types import SimpleNamespace
@@ -44,11 +60,14 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
+from robokeeper.appearance import BallAppearanceVerifier  # noqa: E402
+from robokeeper.balls import BALLS  # noqa: E402
 from robokeeper.exposure import add_exposure_arguments, open_calibrated_camera  # noqa: E402
 from robokeeper.live import KickSession  # noqa: E402
 from robokeeper.stereo import split_stereo  # noqa: E402
-from robokeeper.stereo3d import (StereoCalibration, fit_kick_calibration, fit_roll_calibration,  # noqa: E402
-                                 read_stereo_track, touches_border)
+from robokeeper.stereo3d import (StereoCalibration, fit_distance_calibration,  # noqa: E402
+                                 fit_kick_calibration, fit_roll_calibration, read_stereo_track,
+                                 touches_border)
 from track_ball import load_timestamps  # noqa: E402
 
 
@@ -220,8 +239,13 @@ def calibrate_roll(args, eye_size):
     runs = ([(path, crossing, track_halves(clip_frames(path), eye_size)) for path, crossing in args.videos]
             if args.videos else [("live camera", None, track_halves(camera_frames(args, eye_size), eye_size))])
     pairs = [pair for _, _, results in runs for pair in both_eyes(results, eye_size)]
+    keep = base.method == "tape_distances" and not args.refit_disparity_offset
+    if keep:
+        logging.info("Keeping the disparity offset measured at known distances (%.1f px)",
+                     base.disparity_offset_px)
     calibration, diagnostics = fit_roll_calibration(pairs, base, args.ball_radius_m,
-                                                    rolling=not args.not_rolling)
+                                                    rolling=not args.not_rolling,
+                                                    keep_disparity_offset=keep)
     checks = []
     for path, crossing, results in runs:
         if crossing is None:
@@ -244,6 +268,147 @@ def calibrate_roll(args, eye_size):
         show = lambda v: str(v) if isinstance(v, bool) else f"{v:.3f}" if name.endswith("_m") else f"{v:.1f}"
         print(f"{name:22s} {show(old):>10s} {show(new):>10s}")
     return calibration, diagnostics
+
+
+SPOT_NAME = re.compile(r"^z(\d+(?:\.\d+)?)ft_x(?:0|([LR])(\d+(?:\.\d+)?)(?:ft)?)(?:_|$)")
+FT = 0.3048
+
+
+def spot_of(path):
+    """(z_m, x_m) from a clip name like z25ft_xL3ft_<date>_<time>, else None."""
+    match = SPOT_NAME.match(Path(path).stem)
+    if not match:
+        return None
+    x = float(match.group(3)) * FT if match.group(3) else 0.0
+    return float(match.group(1)) * FT, -x if match.group(2) == "L" else x
+
+
+def edge_circle(gray, cx, cy, r):
+    """Sub-pixel circle from the strongest edge along rays (skips the floor contact)."""
+    blurred = cv2.GaussianBlur(gray, (5, 5), 1.2).astype(np.float32)
+    magnitude = np.hypot(cv2.Sobel(blurred, cv2.CV_32F, 1, 0), cv2.Sobel(blurred, cv2.CV_32F, 0, 1))
+    points = []
+    for angle in np.deg2rad(np.arange(0, 360, 2)):
+        if 55 < np.rad2deg(angle) < 125:  # bottom of the ball (image y points down)
+            continue
+        radii = np.linspace(r * .75, r * 1.25, 80)
+        xs = (cx + radii * np.cos(angle)).astype(np.float32)[None]
+        ys = (cy + radii * np.sin(angle)).astype(np.float32)[None]
+        values = cv2.remap(magnitude, xs, ys, cv2.INTER_LINEAR)[0]
+        k = int(np.argmax(values))
+        edge = radii[k]
+        if 0 < k < len(values) - 1:
+            curve = values[k - 1] - 2 * values[k] + values[k + 1]
+            if curve < 0:
+                edge += 0.5 * (values[k - 1] - values[k + 1]) / curve * (radii[1] - radii[0])
+        points.append((cx + edge * np.cos(angle), cy + edge * np.sin(angle)))
+    points = np.array(points)
+    for _ in range(4):
+        a = np.column_stack([2 * points[:, 0], 2 * points[:, 1], np.ones(len(points))])
+        (fx, fy, c), *_ = np.linalg.lstsq(a, (points ** 2).sum(1), rcond=None)
+        fr = np.sqrt(c + fx * fx + fy * fy)
+        residual = np.abs(np.hypot(points[:, 0] - fx, points[:, 1] - fy) - fr)
+        points = points[residual < max(0.8, 2.5 * np.median(residual))]
+    return float(fx), float(fy), float(fr)
+
+
+def best_circle(gray, verifier, u, v, r, du, dv, rtol):
+    """The most ball-like Hough circle near (u, v) with radius ~r, refined; or None."""
+    h, w = gray.shape
+    pad = r * (1 + rtol) + 4  # the crop holds whole circles centered within du, dv
+    x0, x1 = max(0, int(u - du - pad)), min(w, int(u + du + pad))
+    y0, y1 = max(0, int(v - dv - pad)), min(h, int(v + dv + pad))
+    if x1 - x0 < 2 * r or y1 - y0 < 2 * r:
+        return None
+    crop = cv2.GaussianBlur(gray[y0:y1, x0:x1], (5, 5), 1.2)
+    # Narrow radius bands: one wide Hough pass lets big background arcs crowd out the ball.
+    edges = np.geomspace(r * (1 - rtol), r * (1 + rtol), max(2, int(np.ceil(rtol / 0.12))) + 1)
+    circles = []
+    for low, high in zip(edges, edges[1:]):
+        found = cv2.HoughCircles(crop, cv2.HOUGH_GRADIENT, 1, 8, param1=50, param2=10,
+                                 minRadius=max(3, int(low)), maxRadius=int(high) + 1)
+        if found is not None:
+            circles.extend(c for c in found[0][:40]
+                           if abs(c[0] + x0 - u) <= du and abs(c[1] + y0 - v) <= dv)
+    if not circles:
+        return None
+    blurred = cv2.GaussianBlur(gray, (3, 3), 0)
+    # The classifier decides; size and row only break near-ties.
+    score, (cx, cy, cr) = max(
+        ((verifier.score(blurred, c[0] + x0, c[1] + y0, c[2]) - abs(c[2] / r - 1)
+          - abs(c[1] + y0 - v) / max(dv, 1), c) for c in circles),
+        key=lambda item: item[0])
+    return (*edge_circle(gray, cx + x0, cy + y0, cr), score)
+
+
+def locate_resting_ball(path, spot, base, ball, eye_size, radius_px=None):
+    """The ball's (x, y, radius) in the physical left and right eyes, from the median frame.
+
+    radius_px: the ball's expected radius when already measured at other spots;
+    otherwise it comes from ``base`` and may be far off.
+    """
+    frames = [frame for frame, _ in clip_frames(path)]
+    if not frames:
+        raise ValueError(f"{path}: no frames")
+    median = np.median(np.array(frames[:120]), axis=0).astype(np.uint8)
+    a, b = split_stereo(median, eye_size, False)
+    left, right = (b, a) if base.swap_eyes else (a, b)
+    verifier = BallAppearanceVerifier(ball.appearance_model_path)
+    z, x = spot
+    # The focal length may be far off before this fit: search widely, then use
+    # the other eye (same size, fixed row offset) to pin the ball down.
+    r = radius_px or base.focal_px * ball.radius_m / z
+    found_left = best_circle(left, verifier, base.cx + base.focal_px * (x + base.baseline_m / 2) / z,
+                             base.cy, r, 10 * r, 3 * r, .2 if radius_px else .5)
+    if found_left is None:
+        raise ValueError(f"{path.name}: ball not found in the left eye")
+    lx, ly, lr, _ = found_left
+    span = 1.5 * base.focal_px * base.baseline_m / z
+    for rtol in (.3, .15):  # alternate eyes: each pass tightens the size and position
+        found_right = best_circle(right, verifier, lx - span, ly - base.vertical_offset_px, lr,
+                                  span + 4 * lr, 0.4 * lr + 8, rtol)
+        if found_right is None:
+            raise ValueError(f"{path.name}: ball not found in the right eye")
+        rx, ry, rr, right_score = found_right
+        found_left = best_circle(left, verifier, lx, ly, rr, 2 * rr, 0.4 * rr + 4, rtol)
+        lx, ly, lr, left_score = found_left
+        span = lx - rx
+    return (lx, ly, lr), (rx, ry, rr), min(left_score, right_score)
+
+
+def calibrate_distances(args, eye_size):
+    base = StereoCalibration.load(args.calibration)
+    ball = BALLS[args.ball]
+    clips = sorted(c for item in args.clips for c in (Path(item).rglob("*.avi") if Path(item).is_dir()
+                                                      else [Path(item)]))
+    spots = []
+    for clip in clips:
+        spot = spot_of(clip)
+        if spot is None:
+            logging.warning("Skipping %s: name it like z25ft_x0, z25ft_xL3ft or z25ft_xR3ft", clip.name)
+        else:
+            spots.append((clip, spot))
+    # Straight-ahead spots first: they sit where any rough calibration expects them.
+    # Their fit and measured ball sizes then guide the search at the sideways spots,
+    # so the result does not depend on how good the starting calibration was.
+    ahead = [(clip, spot) for clip, spot in spots if abs(spot[1]) < 0.05]
+    sideways = [(clip, spot) for clip, spot in spots if abs(spot[1]) >= 0.05]
+    observations, guide, radius_at_1m = [], base, None
+    for group in (ahead, sideways) if len(ahead) >= 3 else (spots,):
+        for clip, spot in group:
+            left, right, score = locate_resting_ball(
+                clip, spot, guide, ball, eye_size,
+                radius_at_1m / spot[0] if radius_at_1m else None)
+            logging.info("%-30s %5.1f ft ahead, %+4.1f ft sideways: ball r %.1f px, disparity %.2f px%s",
+                         clip.stem, spot[0] / FT, spot[1] / FT, (left[2] + right[2]) / 2,
+                         left[0] - right[0], "" if score > 0 else "  (weak match: check this clip)")
+            observations.append({"z_m": spot[0], "x_m": spot[1], "left": left, "right": right})
+        if group is ahead and sideways:
+            guide, _ = fit_distance_calibration(observations, base, args.baseline_m)
+            radius_at_1m = float(np.median([o["z_m"] * (o["left"][2] + o["right"][2]) / 2
+                                            for o in observations]))
+    return fit_distance_calibration(observations, base,
+                                    None if args.fit_baseline else args.baseline_m)
 
 
 def parse_clip(value):
@@ -278,11 +443,23 @@ def main():
     roll.add_argument("--ball-radius-m", type=float, default=0.11)
     roll.add_argument("--not-rolling", action="store_true",
                       help="The ball was not on the ground: keep the horizon and camera height")
+    roll.add_argument("--refit-disparity-offset", action="store_true",
+                      help="Refit the disparity offset from the ball's size even if the "
+                           "calibration came from known distances")
     roll.add_argument("--dry-run", action="store_true", help="Show the result without saving it")
     roll.add_argument("--camera-num", type=int, default=0)
     roll.add_argument("--tuning-file")
     roll.add_argument("--fps", type=float, default=60)
     add_exposure_arguments(roll)
+    distances = commands.add_parser("distances", help="Fit from a ball resting at tape-measured spots")
+    distances.add_argument("clips", nargs="+",
+                           help="Clips (or folders of clips) named z<ft>ft_x0 / z<ft>ft_xL<ft>ft / _xR<ft>ft")
+    distances.add_argument("--calibration", type=Path, default=Path("calibration/stereo.json"),
+                           help="Previous calibration (eye order and a starting guess)")
+    distances.add_argument("--ball", choices=sorted(BALLS), default="soccer")
+    distances.add_argument("--fit-baseline", action="store_true",
+                           help="Take the baseline from the sideways spots instead of --baseline-m")
+    distances.add_argument("--dry-run", action="store_true", help="Show the result without saving it")
     args = parser.parse_args()
     eye_size = tuple(int(v) for v in args.eye_size.split("x"))
     logging.basicConfig(level=logging.INFO, format="%(levelname)s: %(message)s")
@@ -298,6 +475,21 @@ def main():
             calibration.save(args.output)
             logging.info("Saved to %s. On the Pi, commit and push it so the laptop uses it too; "
                          "git checkout %s undoes it", args.output, args.output)
+        return
+    if args.command == "distances":
+        calibration, diagnostics = calibrate_distances(args, eye_size)
+        print(json.dumps({"focal_px": round(calibration.focal_px, 1),
+                          "baseline_m": round(calibration.baseline_m, 4),
+                          "disparity_offset_px": round(calibration.disparity_offset_px, 2),
+                          "vertical_offset_px": round(calibration.vertical_offset_px, 2),
+                          "cx": round(calibration.cx, 1), "cy": round(calibration.cy, 1),
+                          "camera_height_m": round(calibration.camera_height_m, 3),
+                          **diagnostics}, indent=2))
+        if args.dry_run:
+            logging.info("Dry run: %s not changed", args.output)
+        else:
+            calibration.save(args.output)
+            logging.info("Saved to %s", args.output)
         return
     if args.command == "kicks":
         clips = [([pair for _, _, pair in read_stereo_track(path, eye_size)], distance)

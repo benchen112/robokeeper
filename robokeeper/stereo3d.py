@@ -200,7 +200,115 @@ def fit_kick_calibration(clips, baseline_m, image_size=(1280, 800), start_frames
     return calibration, diagnostics
 
 
-def fit_roll_calibration(pairs, base, ball_radius_m=0.11, rolling=True, min_pairs=20):
+def fit_distance_calibration(observations, base, baseline_m=None):
+    """Fit the stereo model to a ball resting on the floor at tape-measured spots.
+
+    ``observations`` are dicts with ``z_m`` (straight-out distance from the
+    camera bar, midway between the lenses), ``x_m`` (sideways, + = the
+    cameras' right) and the ball's ``left`` / ``right`` (x, y, radius) pixels
+    in the physical left and right eyes. Disparity against 1/distance gives
+    focal length x baseline and the disparity offset. ``baseline_m`` (the
+    measured lens spacing) splits that product into focal length; without it,
+    balls off to the side estimate the baseline (they are always reported as
+    a check). Every spot gives the column of the x = 0 line, and the ball rows
+    give the horizon and the cameras' height above the ball's center. Needs 3+ spots over a 1.5x range of
+    distance. Returns the calibration and a diagnostics dict.
+    """
+    if base.rectification is not None:
+        raise ValueError("This calibration is checkerboard-rectified; the distance fit is for "
+                         "the provisional model")
+    if len(observations) < 3:
+        raise ValueError(f"Only {len(observations)} spots; need 3 or more")
+    # Distance comes from the spots straight ahead (on the tape line, the
+    # surest distances) when there are 3 or more; sideways spots then only set
+    # the baseline and the x = 0 column. A ranging spot whose disparity
+    # disagrees with the rest (its edge confused with something dark behind
+    # the ball) is dropped, one at a time.
+    ahead = [o for o in observations if abs(o["x_m"]) < 0.05]
+    ranging = ahead if len(ahead) >= 3 else list(observations)
+    dropped = []
+    while len(ranging) > 3:
+        z = np.array([o["z_m"] for o in ranging])
+        raw = np.array([o["left"][0] - o["right"][0] for o in ranging])
+        design = np.column_stack([1 / z, np.ones_like(z)])
+        # Each spot against a fit to the others (one bad spot drags a joint fit).
+        others = [np.delete(np.arange(len(z)), i) for i in range(len(z))]
+        fits = [np.linalg.lstsq(design[o], raw[o], rcond=None)[0] for o in others]
+        miss = np.abs([raw[i] - design[i] @ fits[i] for i in range(len(z))])
+        worst = int(np.argmax(miss))
+        rest = np.abs(raw[others[worst]] - design[others[worst]] @ fits[worst])
+        if miss[worst] <= max(0.75, 4 * np.median(rest)):
+            break
+        dropped.append({"z_m": ranging[worst]["z_m"], "x_m": ranging[worst]["x_m"],
+                        "disparity_miss_px": round(float(miss[worst]), 2)})
+        ranging = ranging[:worst] + ranging[worst + 1:]
+    z = np.array([o["z_m"] for o in ranging], np.float64)
+    if z.max() / z.min() < 1.5:
+        raise ValueError("Spots must cover at least a 1.5x range of distance (e.g. 10-25 ft)")
+    raw = np.array([o["left"][0] - o["right"][0] for o in ranging])
+    design = np.column_stack([1 / z, np.ones_like(z)])
+    (focal_baseline, disparity_offset), *_ = np.linalg.lstsq(design, raw, rcond=None)
+    disparity_residual = float(np.abs(raw - design @ [focal_baseline, disparity_offset]).max())
+    if focal_baseline <= 0:
+        raise ValueError("Disparity does not shrink with distance: check the eye order and spots")
+    kept = [o for o in observations if any(o is r for r in ranging) or abs(o["x_m"]) >= 0.05]
+    z = np.array([o["z_m"] for o in kept], np.float64)
+    x = np.array([o["x_m"] for o in kept], np.float64)
+    left = np.array([o["left"] for o in kept], np.float64)
+    right = np.array([o["right"] for o in kept], np.float64)
+    design = np.column_stack([1 / z, np.ones_like(z)])
+    disparity = left[:, 0] - right[:, 0] - disparity_offset
+    if (disparity <= 0).any():
+        raise ValueError("A spot has no disparity left after the offset: check the spots")
+    mean_u = (left[:, 0] + right[:, 0] + disparity_offset) / 2
+    sideways_baseline = None
+    if np.ptp(x) > 0.3:
+        # x * disparity = baseline * mean_u - baseline * cx, linear in (baseline, baseline * cx).
+        (sideways_baseline, product), *_ = np.linalg.lstsq(
+            np.column_stack([mean_u, -np.ones_like(z)]), x * disparity, rcond=None)
+    baseline = baseline_m or sideways_baseline or base.baseline_m
+    cx = float(np.mean(mean_u - x * disparity / baseline))
+    focal = focal_baseline / baseline
+    vertical_offset = float(np.median(left[:, 1] - right[:, 1]))
+    mean_y = (left[:, 1] + right[:, 1] + vertical_offset) / 2
+    # A ball center at height 0 sits at row cy + focal * camera_height / z.
+    (slope, cy), *_ = np.linalg.lstsq(design, mean_y, rcond=None)
+    calibration = replace(
+        base, focal_px=float(focal), baseline_m=float(baseline), cx=float(cx), cy=float(cy),
+        disparity_offset_px=float(disparity_offset), vertical_offset_px=vertical_offset,
+        camera_height_m=float(slope / focal), method="tape_distances",
+        notes=("Fit from a ball resting at tape-measured spots (tools/calibrate_stereo.py "
+               "distances): focal length x baseline and disparity offset from disparity vs. "
+               "1/distance; baseline " + ("measured" if baseline_m else "from the sideways spots"
+                                          if sideways_baseline else "kept") +
+               "; the x = 0 column, horizon and camera height from the ball positions. Keep it "
+               "unless the cameras move relative to each other; after moving or tilting the "
+               "whole rig, use the roll refit (it keeps this disparity offset)."))
+    errors = []
+    for o in kept:
+        point = calibration.triangulate(o["left"][:2], o["right"][:2])
+        errors.append({"z_m": o["z_m"], "x_m": o["x_m"],
+                       "z_error_cm": round(100 * (point.z_m - o["z_m"]), 1),
+                       "x_error_cm": round(100 * (point.x_m - o["x_m"]), 1),
+                       "height_cm": round(100 * point.height_m, 1)})
+    diagnostics = {
+        "spots": len(observations),
+        "dropped_spots": dropped,
+        "distance_from": (f"{len(ranging)} spots straight ahead" if len(ahead) >= 3
+                          else f"all {len(ranging)} spots"),
+        "disparity_residual_px": round(disparity_residual, 2),
+        "focal_x_baseline_px_m": round(float(focal_baseline), 1),
+        "baseline_from": ("measured" if baseline_m else "sideways spots" if sideways_baseline
+                          else "previous calibration"),
+        "baseline_from_sideways_spots_m": (round(float(sideways_baseline), 4)
+                                           if sideways_baseline else None),
+        "spot_errors": errors,
+    }
+    return calibration, diagnostics
+
+
+def fit_roll_calibration(pairs, base, ball_radius_m=0.11, rolling=True, min_pairs=20,
+                         keep_disparity_offset=False):
     """Refit how the two cameras are aimed from a ball rolled toward them.
 
     ``pairs`` are ``(a_xy, a_radius, b_xy, b_radius)`` with ``a`` the left half
@@ -237,7 +345,10 @@ def fit_roll_calibration(pairs, base, ball_radius_m=0.11, rolling=True, min_pair
     swap = slope < 0
     left, right = (rows[:, 3:], rows[:, :3]) if swap else (rows[:, :3], rows[:, 3:])
     residual = left[:, 0] - right[:, 0] - expected
-    disparity_offset = float(np.median(residual))
+    # The ball's size is a biased ruler (a fitted radius runs ~1 px large, which
+    # moves this estimate ~3 px): keep a disparity offset measured at known distances.
+    size_offset = float(np.median(residual))
+    disparity_offset = base.disparity_offset_px if keep_disparity_offset else size_offset
     vertical = left[:, 1] - right[:, 1]
     vertical_offset = float(np.median(vertical))
     disparity = left[:, 0] - right[:, 0] - disparity_offset
@@ -260,6 +371,8 @@ def fit_roll_calibration(pairs, base, ball_radius_m=0.11, rolling=True, min_pair
         "ball_radius_px": [round(float(radius.min()), 1), round(float(radius.max()), 1)],
         "eyes_swapped": bool(swap), "parallax_slope": round(abs(slope), 2),
         "disparity_offset_spread_px": spread(residual), "vertical_offset_spread_px": spread(vertical),
+        "disparity_offset_from_ball_size_px": round(size_offset, 1),
+        "disparity_offset_kept": bool(keep_disparity_offset),
     }
     if rolling:
         diagnostics["camera_above_ball_center_m"] = round(camera_height, 3)

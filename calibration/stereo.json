@@ -1,17 +1,17 @@
 {
-  "focal_px": 1263.080341202505,
-  "cx": 640.0,
-  "cy": 568.141549202837,
+  "focal_px": 862.0577522123398,
+  "cx": 666.0991781789874,
+  "cy": 563.4607575402578,
   "baseline_m": 0.3,
-  "disparity_offset_px": 17.469895087992313,
-  "vertical_offset_px": -48.0720061306356,
+  "disparity_offset_px": 24.23439141583085,
+  "vertical_offset_px": -50.97160659233373,
   "image_size": [
     1280,
     800
   ],
-  "method": "provisional_from_roll",
-  "notes": "Eye order, offsets, horizon and camera height refit from a rolled ball (tools/calibrate_stereo.py roll); focal length and baseline kept from the previous calibration. Assumes parallel-ish cameras and no lens distortion; a checkerboard calibration is more accurate.",
+  "method": "tape_distances",
+  "notes": "Fit from a ball resting at tape-measured spots (tools/calibrate_stereo.py distances): focal length x baseline and disparity offset from disparity vs. 1/distance; baseline measured; the x = 0 column, horizon and camera height from the ball positions. Keep it unless the cameras move relative to each other; after moving or tilting the whole rig, use the roll refit (it keeps this disparity offset).",
   "rectification": null,
-  "camera_height_m": -0.011249178719067499,
+  "camera_height_m": 0.01936876019173856,
   "swap_eyes": false
 }
