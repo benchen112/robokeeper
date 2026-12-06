@@ -26,7 +26,7 @@ import math
 GEAR_RATIO = 10.0
 FIRMWARE_ACCEL_RAD_S2 = 25.0      # outbound motor accel at power-up ("a <rad/s^2>")
 FIRMWARE_MAX_ARM_DEG_S = 360.0    # 600 RPM motor at the 10:1 arm ("v <deg/s>")
-FIRMWARE_LIMIT_DEG = 72.0
+FIRMWARE_LIMIT_DEG = 65.0  # MAX_ARM_ANGLE_DEG in toss_motion_control_USB.cpp
 
 
 def move_time_s(arm_deg, motor_accel_rad_s2=FIRMWARE_ACCEL_RAD_S2,

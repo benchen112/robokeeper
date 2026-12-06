@@ -37,7 +37,7 @@ motion profile at --pico-accel, plus --commit-margin-s). At startup the Pi
 sets the Pico's acceleration (--pico-accel, rad/s^2) and speed cap and waits
 for the Pico to confirm them, so a bad cable or wrong firmware shows up before
 the camera starts. --pico-max-deg limits the arm angle (up to the firmware's
-72 deg). The arm pivot is
+65 deg, read from its banner). The arm pivot is
 --servo-x-m / --servo-height-m. Check the direction first with
 tools/pico_motor_test.py (+ should swing toward the camera's right):
 

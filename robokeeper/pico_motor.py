@@ -50,7 +50,7 @@ BANNER_LIMIT = re.compile(r"Move \(deg\):\s*type\s*(-?[\d.]+) to (-?[\d.]+)")
 BANNER_ACCEL = re.compile(r"Accel:.*\(([\d.]+) to ([\d.]+), current: ([\d.]+)\)")
 BANNER_SPEED = re.compile(r"Max speed:.*\(([\d.]+) to ([\d.]+), current: ([\d.]+)\)")
 # The firmware's built-in values, for when the banner was missed.
-FIRMWARE_DEFAULTS = {"limit_deg": 72.0, "accel_range": (1.0, 500.0), "speed_range": (5.0, 360.0)}
+FIRMWARE_DEFAULTS = {"limit_deg": 65.0, "accel_range": (1.0, 500.0), "speed_range": (5.0, 360.0)}
 
 
 def find_pico_usb_port():
@@ -70,7 +70,7 @@ class PicoMotor:
     ``on_reply`` is called with each reply line from the Pico (reader thread).
     """
 
-    def __init__(self, port=None, *, firmware="usb", baud=115200, invert=False, limit_deg=72.0,
+    def __init__(self, port=None, *, firmware="usb", baud=115200, invert=False, limit_deg=65.0,
                  dry_run=False, on_reply=None):
         if firmware not in ("usb", "uart"):
             raise ValueError(f"firmware must be 'usb' or 'uart', not {firmware!r}")

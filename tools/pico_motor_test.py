@@ -13,9 +13,9 @@ USB (found automatically as /dev/ttyACM0). See robokeeper/pico_motor.py.
 At the prompt, type an angle (e.g. 45), "a <rad/s^2>" for the outbound motor
 acceleration (1-500, starts at 25) or "v <deg/s>" for the arm speed cap
 (5-360). Each move holds 3 s at the target, then returns to 0 slowly
-(11.25 deg/s, ~6 s from 72 deg); the Pico answers "Busy" until "Return
+(11.25 deg/s, ~6 s from 65 deg); the Pico answers "Busy" until "Return
 complete." Positive should turn the arm to your right standing behind the
-cameras; if not, pass --invert. The firmware clamps to +/-72 deg.
+cameras; if not, pass --invert. The firmware clamps to +/-65 deg.
 """
 
 import argparse
@@ -37,7 +37,7 @@ def main():
                         help="usb = toss_motion_control_USB (default); uart = toss_motion_control")
     parser.add_argument("--port", help="Serial port (default: Pico USB port, or /dev/ttyAMA0 for uart)")
     parser.add_argument("--invert", action="store_true")
-    parser.add_argument("--limit-deg", type=float, default=72.0)
+    parser.add_argument("--limit-deg", type=float, default=65.0)
     parser.add_argument("--accel", type=float, help="Outbound motor accel, rad/s^2 (usb firmware)")
     parser.add_argument("--speed", type=float, help="Outbound arm speed cap, deg/s (usb firmware)")
     parser.add_argument("--dry-run", action="store_true", help="No serial port; only log")
