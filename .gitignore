@@ -6,3 +6,6 @@ recordings/**
 !recordings/**/
 !recordings/stereo/README.md
 *.partial
+
+# Ball crops saved by tools/train_dodgeball_verifier.py harvest --sheets (review only)
+training_data/sheets/

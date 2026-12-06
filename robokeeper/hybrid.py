@@ -129,12 +129,12 @@ class HybridBallSegmenter(AppearanceBallSegmenter):
     def __init__(self, *, min_radius=3, max_radius=None, floor_region=None,
                  auto_floor=True, difference_threshold=12, verify_appearance=True,
                  fixed_camera=False, acquisition_min_row=None,
-                 locked_hough_interval=8):
+                 locked_hough_interval=8, appearance_model=None):
         if not 1 <= difference_threshold <= 255:
             raise ValueError("Difference threshold must be between 1 and 255")
         super().__init__(min_radius=min_radius, max_radius=max_radius if max_radius is not None else 10000,
                          floor_region=floor_region, search_interval=1)
-        self.verifier = BallAppearanceVerifier() if verify_appearance else None
+        self.verifier = BallAppearanceVerifier(appearance_model) if verify_appearance else None
         self.radius_limit = max_radius
         self.auto_floor = auto_floor and floor_region is None
         self.difference_threshold = difference_threshold

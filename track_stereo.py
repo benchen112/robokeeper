@@ -32,7 +32,8 @@ def make_tracker(args):
             auto_floor=not args.no_auto_floor,
             verify_appearance=not args.no_appearance_verifier,
             fixed_camera=not args.moving_camera,
-            acquisition_min_row=getattr(args, "min_ball_row", None))
+            acquisition_min_row=getattr(args, "min_ball_row", None),
+            appearance_model=getattr(args, "appearance_model", None))
     elif args.detector == "appearance":
         segmenter = AppearanceBallSegmenter(min_radius=args.min_radius,
                                             max_radius=args.max_radius or 140)

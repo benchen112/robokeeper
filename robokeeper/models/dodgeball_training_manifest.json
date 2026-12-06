@@ -1,0 +1,112 @@
+{
+ "model": "HOG (32x32, 16/8/8, 9 bins) + OpenCV random forest, 80 trees, depth 16",
+ "model_sha256": "358af7f3b5a4179f52f33090ed15b1cbcea9009cf8de40856e597a4bea7d0c22",
+ "opencv_version": "4.5.4",
+ "ball": "dodgeball",
+ "labels_file": "training_data/dodgeball_labels.json",
+ "labels_sha256": "cc7356ac08b4660ab25f6fc8290b257a6bea8adf39294f43eaab210a390a6a7a",
+ "clips": [
+  "recordings/stereo/2026-12-05/1_dodgeball_ground/fast_ground_11m_20261205_175057.avi",
+  "recordings/stereo/2026-12-05/1_dodgeball_ground/fast_left_11m_20261205_175342.avi",
+  "recordings/stereo/2026-12-05/1_dodgeball_ground/fast_left_11m_20261205_175509.avi",
+  "recordings/stereo/2026-12-05/1_dodgeball_ground/fast_left_5m_20261205_180454.avi",
+  "recordings/stereo/2026-12-05/1_dodgeball_ground/fast_left_5m_20261205_180536.avi",
+  "recordings/stereo/2026-12-05/1_dodgeball_ground/fast_right_11m_20261205_175813.avi",
+  "recordings/stereo/2026-12-05/1_dodgeball_ground/fast_right_11m_20261205_175851.avi",
+  "recordings/stereo/2026-12-05/1_dodgeball_ground/fast_right_11m_20261205_175941.avi",
+  "recordings/stereo/2026-12-05/1_dodgeball_ground/fast_right_5m_20261205_180153.avi",
+  "recordings/stereo/2026-12-05/1_dodgeball_ground/fast_right_5m_20261205_180350.avi",
+  "recordings/stereo/2026-12-05/2_dodgeball_chip/left_11m_20261205_180906.avi",
+  "recordings/stereo/2026-12-05/2_dodgeball_chip/left_11m_20261205_180935.avi",
+  "recordings/stereo/2026-12-05/2_dodgeball_chip/left_11m_20261205_181102.avi",
+  "recordings/stereo/2026-12-05/2_dodgeball_chip/left_11m_20261205_181146.avi",
+  "recordings/stereo/2026-12-05/2_dodgeball_chip/right_11m_20261205_181341.avi",
+  "recordings/stereo/2026-12-05/2_dodgeball_chip/right_11m_20261205_181411.avi",
+  "recordings/stereo/2026-12-05/2_dodgeball_chip/right_11m_20261205_181438.avi",
+  "recordings/stereo/2026-12-05/2_dodgeball_chip/right_11m_20261205_181513.avi",
+  "recordings/stereo/2026-12-05/2_dodgeball_chip/right_11m_20261205_181541.avi",
+  "recordings/stereo/2026-12-05/2_dodgeball_chip/right_11m_20261205_181640.avi",
+  "recordings/stereo/2026-12-05/2_dodgeball_chip/right_11m_20261205_181835.avi"
+ ],
+ "excluded_clips": [
+  "left_11m_20261205_181006",
+  "left_11m_20261205_181238",
+  "left_5m_20261205_182144",
+  "right_5m_20261205_181944",
+  "right_5m_20261205_182024",
+  "right_5m_20261205_182111"
+ ],
+ "ball_examples": 1716,
+ "other_examples": 5363,
+ "training_samples": 38397,
+ "labelling": "Automatic: candidates on a RANSAC-fitted physical 3D flight whose stereo distance matches the ball's size are balls; other candidates are not (tools/train_dodgeball_verifier.py harvest).",
+ "preprocessing": "Grayscale Gaussian blur 3x3 before inference",
+ "cross_validation": {
+  "folds": 5,
+  "dodgeball_model": {
+   "r0-10px other": {
+    "n": 1046,
+    ">-0.6": 0.255,
+    ">0": 0.107,
+    ">0.6": 0.046
+   },
+   "r10-25px ball": {
+    "n": 1034,
+    ">-0.6": 0.982,
+    ">0": 0.957,
+    ">0.6": 0.91
+   },
+   "r10-25px other": {
+    "n": 3323,
+    ">-0.6": 0.157,
+    ">0": 0.084,
+    ">0.6": 0.038
+   },
+   "r25-px ball": {
+    "n": 682,
+    ">-0.6": 0.994,
+    ">0": 0.991,
+    ">0.6": 0.982
+   },
+   "r25-px other": {
+    "n": 994,
+    ">-0.6": 0.153,
+    ">0": 0.084,
+    ">0.6": 0.04
+   }
+  },
+  "soccer_model": {
+   "r0-10px other": {
+    "n": 1046,
+    ">-0.6": 0.053,
+    ">0": 0.011,
+    ">0.6": 0.005
+   },
+   "r10-25px ball": {
+    "n": 1034,
+    ">-0.6": 0.5,
+    ">0": 0.313,
+    ">0.6": 0.153
+   },
+   "r10-25px other": {
+    "n": 3323,
+    ">-0.6": 0.06,
+    ">0": 0.018,
+    ">0.6": 0.007
+   },
+   "r25-px ball": {
+    "n": 682,
+    ">-0.6": 0.735,
+    ">0": 0.622,
+    ">0.6": 0.443
+   },
+   "r25-px other": {
+    "n": 994,
+    ">-0.6": 0.129,
+    ">0": 0.045,
+    ">0.6": 0.016
+   }
+  }
+ },
+ "limitation": "One session (2026-12-05, one room and lighting, one ball). Retrain with clips from new places before relying on it there."
+}

@@ -35,7 +35,14 @@ prints the per-pair processing times. Run files are still saved to --runs-dir.
 Runs are saved in runs/<today>/, or runs/<today>/<n>_<test>/ with --test. After
 a kick's result, type the measured crossing (feet) and Enter to label that run,
 e.g. "left1 x-4.5 h2.4" -> left1_x-4.5ft_height2.4ft__kick_....json (also
-stored in the file as "measured"); a plain Enter arms the next kick.
+stored in the file as "measured"); a plain Enter arms the next kick. This works
+with the web page too (Enter = Start), so --record runs can be labelled.
+
+Ball: --ball picks the ball's appearance model, radius and air drag
+(robokeeper/balls.py). The default is the soccer ball; for the red 8.25 in
+dodgeball:
+
+    python3 live_keeper.py --headless --ball dodgeball
 
     python3 live_keeper.py --headless --test chips_left
     python3 live_keeper.py --headless --servo   # also move the arm
@@ -74,6 +81,7 @@ import cv2
 import numpy as np
 
 from camera_stream import Handler
+from robokeeper.balls import BALLS
 from robokeeper.cooler import FanBoost, cpu_temp_c
 from robokeeper.exposure import (add_exposure_arguments, check_exposure_arguments,
                                  open_calibrated_camera)
@@ -143,7 +151,9 @@ class LiveKeeper:
         min_row = None if args.any_height else (
             args.min_ball_row if args.min_ball_row is not None else round(calibration.cy - 100))
         options = SimpleNamespace(detector="hybrid", min_radius=3, max_radius=None,
-                                  no_auto_floor=False, no_appearance_verifier=False,
+                                  no_auto_floor=False,
+                                  no_appearance_verifier=args.no_appearance_verifier,
+                                  appearance_model=args.appearance_model,
                                   moving_camera=False, min_ball_row=min_row,
                                   max_gap_s=args.max_gap_s)
         logging.info("New balls must be centered below row %s; track kept over gaps up to %.2f s",
@@ -184,7 +194,7 @@ class LiveKeeper:
             self.timings, self.exposures, self.breakdown = [], [], []
             self.skipped, self.first_ts, self.last_ts = 0, None, None
             self.session = KickSession(self.calibration, max_wait_s=self.args.max_wait_s,
-                                       aim=self._aim)
+                                       aim=self._aim, drag_per_m=self.args.drag_per_m)
             self.servo_moves, self.aimed = [], None
             if self.servo:
                 if self.servo_timer:
@@ -273,6 +283,10 @@ class LiveKeeper:
         summary["stats"] = self._stats()
         summary["finished_at"] = datetime.now().isoformat(timespec="seconds")
         summary["servo_moves"] = list(self.servo_moves)
+        summary["ball"] = {"name": self.args.ball, "radius_m": self.args.ball_radius_m,
+                           "drag_per_m": self.args.drag_per_m,
+                           "appearance_model": (None if self.args.no_appearance_verifier
+                                                else Path(self.args.appearance_model).name)}
         if self.servo and self.args.servo_return_s >= 0:
             self.servo_timer = threading.Timer(self.args.servo_return_s, self._rest_servo)
             self.servo_timer.daemon = True
@@ -320,7 +334,8 @@ class LiveKeeper:
             path = self.runs_folder / f"kick_{datetime.now():%Y%m%d_%H%M%S}.json"
             # Write then rename, so Ctrl+C mid-save cannot leave an empty run file.
             partial = path.with_suffix(".json.partial")
-            partial.write_text(json.dumps({**session.record(), "stats": summary["stats"],
+            partial.write_text(json.dumps({**session.record(), "ball": summary["ball"],
+                                           "stats": summary["stats"],
                                            "recording": summary.get("recording"),
                                            "servo_moves": summary["servo_moves"],
                                            "timings_ms": [round(t, 1) for t in self.timings],
@@ -331,7 +346,7 @@ class LiveKeeper:
             partial.replace(path)
             self.last_run = path
             logging.info("Saved %s", path)
-            if self.args.headless:
+            if self.args.headless or (self.args.record and not self.args.video):
                 print("Type the measured crossing to label this run (e.g. left1 x-4.5 h2.4, feet), "
                       "or press Enter to arm the next kick", flush=True)
 
@@ -558,9 +573,11 @@ setInterval(poll, 300); poll();
 """
 
 
-def arm_from_terminal(keeper):
-    """Headless control: Enter arms a kick, q + Enter quits, any other text
-    labels the last saved run with its measured crossing (e.g. left1 x-4.5 h2.4)."""
+def arm_from_terminal(keeper, quit_on_eof=True):
+    """Terminal control: Enter arms a kick, q + Enter quits, any other text
+    labels the last saved run with its measured crossing (e.g. left1 x-4.5 h2.4).
+    With the web page up, stdin may be closed (e.g. run in the background):
+    ``quit_on_eof=False`` then leaves the page running."""
     print("Press Enter to arm a kick (q + Enter to quit)", flush=True)
     for line in sys.stdin:
         text = line.strip()
@@ -572,6 +589,9 @@ def arm_from_terminal(keeper):
         ok, message = keeper.start_kick()
         if not ok:
             print(message, flush=True)
+    else:
+        if not quit_on_eof:
+            return
     keeper.stopping = True
 
 
@@ -634,6 +654,16 @@ def main():
                              "(default: 100 px above the calibration's horizon row)")
     parser.add_argument("--any-height", action="store_true",
                         help="Acquire balls anywhere in the image (no --min-ball-row)")
+    parser.add_argument("--ball", choices=sorted(BALLS), default="soccer",
+                        help="Ball to track: picks its appearance model, radius and air drag "
+                             "(robokeeper/balls.py)")
+    parser.add_argument("--drag-per-m", type=float,
+                        help="Air drag k (deceleration k * speed^2) for the prediction; default "
+                             "from --ball (dodgeball 0.04, soccer 0 = constant velocity)")
+    parser.add_argument("--appearance-model", type=Path,
+                        help="Appearance classifier file (default: the --ball's, in robokeeper/models)")
+    parser.add_argument("--no-appearance-verifier", action="store_true",
+                        help="Skip the appearance classifier (expect more false detections)")
     parser.add_argument("--max-gap-s", type=float, default=0.4,
                         help="Keep a track across processing gaps up to this long")
     parser.add_argument("--max-wait-s", type=float, default=8.0,
@@ -660,8 +690,8 @@ def main():
                        help="Servo shaft sideways from the camera midpoint (+ = camera's right)")
     servo.add_argument("--servo-height-m", type=float, default=0.30,
                        help="Servo shaft height above the ground")
-    servo.add_argument("--ball-radius-m", type=float, default=0.11,
-                       help="Ball radius (size 5 = 0.11 m)")
+    servo.add_argument("--ball-radius-m", type=float,
+                       help="Ball radius (default from --ball: soccer 0.11 m, dodgeball 0.105 m)")
     servo.add_argument("--servo-return-s", type=float, default=3.0,
                        help="Return to center this long after a result (-1 = stay)")
     parser.add_argument("--host", default="0.0.0.0")
@@ -680,12 +710,23 @@ def main():
     if args.no_serve and not args.headless and not (args.video and args.autostart):
         parser.error("--no-serve is for replay with --video --autostart")
     args.no_serve = args.no_serve or args.headless
+    ball = BALLS[args.ball]
+    if args.ball_radius_m is None:
+        args.ball_radius_m = ball.radius_m
+    if args.drag_per_m is None:
+        args.drag_per_m = ball.drag_per_m
+    if args.drag_per_m < 0:
+        parser.error("--drag-per-m cannot be negative")
+    args.appearance_model = args.appearance_model or ball.appearance_model_path
     args.autostart = args.autostart or bool(args.headless and args.video)
     check_exposure_arguments(parser, args)
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s: %(message)s",
                         datefmt="%H:%M:%S")
     cv2.setNumThreads(args.opencv_threads)
     calibration = StereoCalibration.load(args.calibration)
+    logging.info("Ball: %s, radius %.3f m, air drag %.3f/m, appearance model %s", args.ball,
+                 args.ball_radius_m, args.drag_per_m,
+                 "off" if args.no_appearance_verifier else Path(args.appearance_model).name)
     fan = None if args.video or args.no_fan else FanBoost()
     if fan and fan.start():
         atexit.register(fan.close)  # also when startup fails before the finally below
@@ -730,8 +771,11 @@ def main():
                          args.port)
         if args.autostart:
             keeper.start_kick()
-        if args.headless and not args.video:
-            threading.Thread(target=arm_from_terminal, args=(keeper,), daemon=True).start()
+        if not args.video:
+            # Headless needs the terminal; with the page up it also lets you label
+            # recorded kicks (and arm with Enter instead of the Start button).
+            threading.Thread(target=arm_from_terminal, args=(keeper, args.headless),
+                             daemon=True).start()
         keeper.run()
         if args.video and not args.no_serve:
             logging.info("Replay finished; page stays up until Ctrl+C")
