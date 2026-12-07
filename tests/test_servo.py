@@ -16,6 +16,15 @@ class ArmAngleTests(unittest.TestCase):
         self.assertEqual(arm_angle_deg(0.3, 0.6, "airborne"), 90.0)
         self.assertEqual(arm_angle_deg(2.0, 0.0, "rolling", limit_deg=60), 60.0)
 
+    def test_upright_arm_points_up_at_the_ball(self):
+        up = dict(zero="up", pivot_height_m=0.1, ball_radius_m=0.1)
+        self.assertAlmostEqual(arm_angle_deg(0.0, 0.5, "airborne", **up), 0.0)
+        self.assertAlmostEqual(arm_angle_deg(0.5, 0.5, "airborne", **up), 45.0)
+        self.assertAlmostEqual(arm_angle_deg(-0.5, 0.5, "airborne", **up), -45.0)
+        self.assertAlmostEqual(arm_angle_deg(0.5, 0.0, "rolling", **up), 90.0)  # flat, to the right
+        with self.assertRaises(ValueError):
+            arm_angle_deg(0.5, 0.0, "rolling", zero="sideways")
+
     def test_ball_predicted_below_ground_is_aimed_on_the_ground(self):
         # A chip whose arc crosses the plane below the floor bounced first.
         self.assertAlmostEqual(arm_angle_deg(0.3, -0.8, "airborne"),

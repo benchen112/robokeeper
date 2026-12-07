@@ -2,7 +2,9 @@
 
 Geometry: the servo shaft points at the kicker (perpendicular to the goal
 plane), so its arm sweeps within the plane the ball crosses. Arm angle 0 is
-straight down; positive turns toward +X (right as seen from the camera).
+straight down (``zero="down"``, a hanging arm) or straight up (``zero="up"``,
+an arm standing on its pivot); positive turns toward +X (right as seen from
+the camera).
 The pivot is given in meters: sideways from the camera midpoint and height
 above the ground.
 
@@ -17,14 +19,20 @@ import threading
 
 
 def arm_angle_deg(crossing_x_m, crossing_height_m, model, *, pivot_x_m=0.0,
-                  pivot_height_m=0.3, ball_radius_m=0.11, limit_deg=90.0):
-    """Arm angle (0 = straight down, + toward +X) to point at the ball center.
+                  pivot_height_m=0.3, ball_radius_m=0.11, limit_deg=90.0, zero="down"):
+    """Arm angle (+ toward +X) to point at the ball center.
+
+    ``zero``: "down" when 0 degrees hangs straight down from the pivot, "up"
+    when it points straight up.
 
     A ball in the air predicted to cross below the ground has bounced first:
     aim at a ball on the ground there.
     """
     target_height = ball_radius_m + (0.0 if model == "rolling" else max(0.0, crossing_height_m))
-    angle = math.degrees(math.atan2(crossing_x_m - pivot_x_m, pivot_height_m - target_height))
+    if zero not in ("down", "up"):
+        raise ValueError(f"zero must be 'down' or 'up', not {zero!r}")
+    rise = target_height - pivot_height_m
+    angle = math.degrees(math.atan2(crossing_x_m - pivot_x_m, rise if zero == "up" else -rise))
     return max(-limit_deg, min(limit_deg, angle))
 
 

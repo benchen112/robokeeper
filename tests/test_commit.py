@@ -112,17 +112,19 @@ class LiveKeeperPicoTests(unittest.TestCase):
     def test_sends_one_angle_per_kick_and_waits_for_the_return(self):
         keeper = LiveKeeper.__new__(LiveKeeper)
         keeper.pico, keeper.pico_busy_until = FakePico(), 0.0
-        keeper.args = SimpleNamespace(servo_x_m=0.0, servo_height_m=0.6, ball_radius_m=0.105,
+        keeper.args = SimpleNamespace(servo_x_m=0.0, servo_height_m=0.05, ball_radius_m=0.105,
+                                      arm_zero="up",
                                       servo_limit_deg=72.0, pico_accel=300, pico_speed=360,
                                       commit_tolerance_ft=0.5, commit_settle_s=0.2,
                                       commit_margin_s=0.12)
         keeper.committer = ShotCommitter(keeper._aim, keeper._arm_travel_s, keeper.commit_policy())
         session = SimpleNamespace(start=0.0, prediction=None)
         for i in range(60):
-            session.prediction = (crossing(2.0, x=0.4), {})
+            session.prediction = (crossing(2.0, x=0.4, height=0.8, model="airborne"), {})
             keeper._commit_shot(session, i * STEP)
         self.assertEqual(len(keeper.pico.sent), 1)
-        self.assertAlmostEqual(keeper.pico.sent[0], math.degrees(math.atan2(0.4, 0.6 - 0.105)), 3)
+        # Arm standing up from a pivot 5 cm up, pointing at the ball 0.905 m up.
+        self.assertAlmostEqual(keeper.pico.sent[0], math.degrees(math.atan2(0.4, 0.905 - 0.05)), 3)
         self.assertFalse(keeper.pico_ready())  # out, holding 3 s, then returning
         keeper.pico.state = "DONE"
         self.assertTrue(keeper.pico_ready())

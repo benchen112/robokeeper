@@ -38,10 +38,13 @@ sets the Pico's acceleration (--pico-accel, rad/s^2) and speed cap and waits
 for the Pico to confirm them, so a bad cable or wrong firmware shows up before
 the camera starts. --pico-max-deg limits the arm angle (up to the firmware's
 65 deg, read from its banner). The arm pivot is
---servo-x-m / --servo-height-m. Check the direction first with
+--servo-x-m / --servo-height-m; with --pico, 0 deg is the arm standing straight
+up (--arm-zero), and --arm-plane-z-m is how far in front of the lenses it
+sweeps. Check the direction first with
 tools/pico_motor_test.py (+ should swing toward the camera's right):
 
-    python3 live_keeper.py --ball dodgeball --pico --pico-accel 300 --pico-max-deg 60 --servo-height-m 0.6
+    python3 live_keeper.py --ball dodgeball --pico --pico-accel 300 --pico-max-deg 60 \
+        --servo-height-m 0.15 --servo-x-m 0 --arm-plane-z-m 0.10
     python3 live_keeper.py --video <clip>.avi --autostart --no-serve --ball dodgeball --pico-dry-run
 
 Headless (tracking only, for timing on the Pi): no web page, preview or
@@ -217,7 +220,8 @@ class LiveKeeper:
             self.timings, self.exposures, self.breakdown = [], [], []
             self.skipped, self.first_ts, self.last_ts = 0, None, None
             self.session = KickSession(self.calibration, max_wait_s=self.args.max_wait_s,
-                                       aim=self._aim, drag_per_m=self.args.drag_per_m)
+                                       aim=self._aim, drag_per_m=self.args.drag_per_m,
+                                       plane_z=self.args.arm_plane_z_m)
             if self.pico and not self.pico_ready():
                 return False, (f"The arm is still out or returning (about "
                                f"{self.pico_busy_until - time.monotonic():.0f} s more)")
@@ -243,7 +247,7 @@ class LiveKeeper:
                              pivot_x_m=self.args.servo_x_m,
                              pivot_height_m=self.args.servo_height_m,
                              ball_radius_m=self.args.ball_radius_m,
-                             limit_deg=self.args.servo_limit_deg)
+                             limit_deg=self.args.servo_limit_deg, zero=self.args.arm_zero)
 
     def commit_policy(self):
         a = self.args
@@ -408,6 +412,11 @@ class LiveKeeper:
                                            "recording": summary.get("recording"),
                                            "servo_moves": summary["servo_moves"],
                                            "commit": summary.get("commit"),
+                                           "arm": {"pivot_x_m": self.args.servo_x_m,
+                                                   "pivot_height_m": self.args.servo_height_m,
+                                                   "zero": self.args.arm_zero,
+                                                   "plane_z_m": self.args.arm_plane_z_m,
+                                                   "limit_deg": self.args.servo_limit_deg},
                                            "commit_policy": (vars(self.committer.policy)
                                                              if self.committer else None),
                                            "timings_ms": [round(t, 1) for t in self.timings],
@@ -726,12 +735,13 @@ def connect_pico(args):
     args.pico_accel, args.pico_speed = info["accel"], info["speed"]
     logging.info("Pico arm%s ready: max +/-%.0f deg, motor accel %g rad/s^2 (arm %g), speed cap "
                  "%g deg/s; a 30 deg move takes %.2f s, %.0f deg %.2f s. Pivot %.2f m up, %+.2f m "
-                 "sideways. One angle per kick: early once predictions hold within %.2f ft for "
+                 "sideways, 0 deg = arm %s, sweeping %.2f m in front of the lenses. One angle per kick: early once predictions hold within %.2f ft for "
                  "%.2f s, else %.2f s before the arm's deadline", " (dry run)" if pico.dry_run else "",
                  args.pico_max_deg, args.pico_accel, args.pico_accel / 10, args.pico_speed,
                  move_time_s(30, args.pico_accel, args.pico_speed), args.pico_max_deg,
                  move_time_s(args.pico_max_deg, args.pico_accel, args.pico_speed),
-                 args.servo_height_m, args.servo_x_m, args.commit_tolerance_ft,
+                 args.servo_height_m, args.servo_x_m, args.arm_zero, args.arm_plane_z_m,
+                 args.commit_tolerance_ft,
                  args.commit_settle_s, args.commit_margin_s)
     if args.pico_accel < 100:
         logging.warning("Motor accel %g rad/s^2 is slow: the arm must be sent early, so aims are "
@@ -799,6 +809,12 @@ def main():
                        help="Servo shaft height above the ground")
     servo.add_argument("--ball-radius-m", type=float,
                        help="Ball radius (default from --ball: soccer 0.11 m, dodgeball 0.105 m)")
+    servo.add_argument("--arm-zero", choices=("up", "down"),
+                       help="Arm direction at 0 deg: up (standing on its pivot) or down "
+                            "(hanging). Default: up with --pico, down with --servo")
+    servo.add_argument("--arm-plane-z-m", type=float, default=0.0,
+                       help="How far in front of the camera lenses (toward the kicker) the arm "
+                            "sweeps, meters; crossings are predicted in that plane")
     servo.add_argument("--servo-return-s", type=float, default=3.0,
                        help="Return to center this long after a result (-1 = stay)")
     pico = parser.add_argument_group(
@@ -846,6 +862,8 @@ def main():
     args.no_serve = args.no_serve or args.headless
     if (args.pico or args.pico_dry_run) and (args.servo or args.servo_dry_run):
         parser.error("use either --pico or --servo for the arm, not both")
+    if args.arm_zero is None:
+        args.arm_zero = "up" if args.pico or args.pico_dry_run else "down"
     ball = BALLS[args.ball]
     if args.ball_radius_m is None:
         args.ball_radius_m = ball.radius_m

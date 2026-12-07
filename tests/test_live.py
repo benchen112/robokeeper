@@ -50,6 +50,19 @@ class KickSessionTests(unittest.TestCase):
         self.assertAlmostEqual(last["range_m"], np.linalg.norm([last["x_m"], last["height_m"], last["z_m"]]),
                                delta=0.002)
 
+    def test_crossing_is_predicted_in_the_arm_plane(self):
+        # The arm sweeps 0.1 m in front of the lenses: the ball gets there earlier.
+        session = KickSession(CALIBRATION, plane_z=0.1)
+        start, velocity = np.array([-0.4, -0.25, 7.0]), np.array([0.3, 0.0, -5.0])
+        t = 0.0
+        while (point := start + velocity * t)[2] > 2.0:
+            session.update(t, *eyes(t, point))
+            t += 1 / 30
+        crossing = session.summary()["crossing"]
+        self.assertAlmostEqual(crossing["x_m"], -0.4 + 0.3 * 6.9 / 5.0, delta=0.01)
+        self.assertAlmostEqual(crossing["made_at_s"] + crossing["time_to_cross_s"], 6.9 / 5.0,
+                               delta=0.01)
+
     def test_swapped_eyes_are_reported_as_a_calibration_mismatch(self):
         session = KickSession(CALIBRATION, max_wait_s=1.0)
         t = 0.0
