@@ -76,6 +76,13 @@ class ShotCommitterTests(unittest.TestCase):
         self.assertEqual(commit.crossing.model, "airborne")
         self.assertGreaterEqual(i * STEP, 10 * STEP + 0.2 - 1e-9)
 
+    def test_negative_margin_still_commits_small_angles(self):
+        # 0.3 s travel - 0.5 s margin < 0: commit min_lead_s before the crossing, not never.
+        c = self.committer(margin_s=-0.5)
+        i, commit = run(c, [crossing(1.0, x=-0.5 + 0.03 * k) for k in range(60)])
+        self.assertEqual(commit.reason, "deadline")
+        self.assertTrue(0 < commit.time_to_cross_s <= 0.05)
+
     def test_airborne_height_must_settle_too(self):
         c = self.committer()
         rising = [crossing(1.0, height=0.1 * i, model="airborne") for i in range(40)]
@@ -135,6 +142,28 @@ class LiveKeeperPicoTests(unittest.TestCase):
         self.assertFalse(keeper.pico_ready())  # out, holding 3 s, then returning
         keeper.pico.state = "DONE"
         self.assertTrue(keeper.pico_ready())
+
+    def test_aim_when_lost_swings_toward_a_ball_last_seen_in_the_air(self):
+        keeper = LiveKeeper.__new__(LiveKeeper)
+        keeper.pico, keeper.pico_busy_until = FakePico(), 0.0
+        keeper.args = SimpleNamespace(servo_x_m=0.0, servo_height_m=0.05, ball_radius_m=0.105,
+                                      arm_zero="up", servo_limit_deg=60.0, pico_accel=30,
+                                      pico_speed=360, commit_tolerance_ft=0.5, commit_settle_s=0.2,
+                                      commit_margin_s=-0.5, commit_min_samples=4,
+                                      aim_when_lost=True, lost_after_s=0.1, lost_min_height_m=0.25)
+        keeper.committer = ShotCommitter(keeper._aim, keeper._arm_travel_s, keeper.commit_policy())
+        points = [{"t_s": i * STEP, "x_m": 0.4, "height_m": 0.9, "z_m": 4.0} for i in range(6)]
+        session = SimpleNamespace(start=0.0, prediction=None, points=points)
+        keeper._commit_shot(session, 6 * STEP)  # just lost: wait
+        self.assertEqual(keeper.pico.sent, [])
+        keeper._commit_shot(session, 5 * STEP + 0.12)
+        self.assertEqual(keeper.committer.commit.reason, "lost")
+        self.assertAlmostEqual(keeper.pico.sent[0], math.degrees(math.atan2(0.4, 1.005 - 0.05)), 3)
+        for point in points:  # a ground ball is never aimed at this way
+            point["height_m"] = 0.0
+        keeper.committer = ShotCommitter(keeper._aim, keeper._arm_travel_s, keeper.commit_policy())
+        keeper._commit_shot(session, 1.0)
+        self.assertIsNone(keeper.committer.commit)
 
 
 if __name__ == "__main__":

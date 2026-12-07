@@ -102,7 +102,8 @@ import numpy as np
 
 from camera_stream import Handler
 from robokeeper.balls import BALLS
-from robokeeper.commit import (FIRMWARE_ACCEL_RAD_S2, FIRMWARE_LIMIT_DEG,
+from robokeeper.trajectory import Crossing
+from robokeeper.commit import (Commit, FIRMWARE_ACCEL_RAD_S2, FIRMWARE_LIMIT_DEG,
                                FIRMWARE_MAX_ARM_DEG_S, CommitPolicy, ShotCommitter, move_time_s)
 from robokeeper.cooler import FanBoost, cpu_temp_c
 from robokeeper.exposure import (add_exposure_arguments, check_exposure_arguments,
@@ -266,7 +267,7 @@ class LiveKeeper:
         if self.committer is None or self.committer.commit is not None:
             return
         crossing = session.prediction[0] if session.prediction else None
-        commit = self.committer.update(timestamp, crossing)
+        commit = self.committer.update(timestamp, crossing) or self._lost_ball_commit(session, timestamp)
         if commit is None:
             return
         print(f"  >>> COMMIT arm {commit.angle_deg:+6.1f} deg ({commit.reason}) at t "
@@ -283,6 +284,23 @@ class LiveKeeper:
         # Out, hold 3 s, back at 11.25 deg/s; plus slack for the return's ramps.
         self.pico_busy_until = (time.monotonic() + commit.move_time_s + 3.0
                                 + abs(commit.angle_deg) / 11.25 + 1.0)
+
+    def _lost_ball_commit(self, session, timestamp):
+        """--aim-when-lost: a ball in the air that vanished (out of the top of the view or
+        behind the arm) with no prediction: swing toward where it was last seen."""
+        a = self.args
+        if not getattr(a, "aim_when_lost", False) or session.prediction is not None or len(session.points) < 4:
+            return None
+        last = session.points[-1]
+        if last["height_m"] < a.lost_min_height_m or timestamp - session.start - last["t_s"] < a.lost_after_s:
+            return None
+        seen = Crossing(time_s=timestamp, time_to_cross_s=0.0, x_m=last["x_m"],
+                        height_m=last["height_m"], x_std_m=0.0, velocity_mps=(0.0, 0.0, 0.0),
+                        speed_mps=0.0, model="last_seen", samples_used=len(session.points))
+        angle = self._aim(seen)
+        commit = Commit(angle, "lost", timestamp, 0.0, self._arm_travel_s(angle), seen)
+        self.committer.commit = commit
+        return commit
 
     def _point_servo(self, session, timestamp):
         """Move the arm whenever the prediction changes. Caller holds the lock."""
@@ -849,6 +867,13 @@ def main():
     pico.add_argument("--commit-min-samples", type=int, default=CommitPolicy.min_samples,
                       help="Ball positions needed before an angle may be sent; fewer sends "
                            "sooner but rougher (4 is the least the predictor uses)")
+    pico.add_argument("--aim-when-lost", action="store_true",
+                      help="If a ball in the air is lost with no prediction (out of the top of "
+                           "the view or behind the arm), swing toward where it was last seen")
+    pico.add_argument("--lost-after-s", type=float, default=0.1,
+                      help="With --aim-when-lost: seconds without the ball that count as lost")
+    pico.add_argument("--lost-min-height-m", type=float, default=0.25,
+                      help="With --aim-when-lost: only for balls last seen at least this high")
     pico.add_argument("--commit-margin-s", type=float, default=CommitPolicy.margin_s,
                       help="Latest commit = arm travel time + this before the crossing")
     parser.add_argument("--host", default="0.0.0.0")

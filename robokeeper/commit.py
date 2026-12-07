@@ -55,6 +55,9 @@ class CommitPolicy:
     min_samples: int = 6          # track points behind the committed prediction
     margin_s: float = 0.12        # latency + slack on top of the arm's travel time
     min_speed_mps: float = 2.0    # ignore slow or stopped balls
+    # A negative margin can push travel + margin below 0 for small angles; still
+    # send the angle this long before the crossing instead of never.
+    min_lead_s: float = 0.05
 
 
 @dataclass(frozen=True)
@@ -111,7 +114,7 @@ class ShotCommitter:
         travel = self.travel(angle)
         if self._settled(now, crossing):
             reason = "settled"
-        elif time_left <= travel + p.margin_s:
+        elif time_left <= max(travel + p.margin_s, p.min_lead_s):
             reason = "deadline"
         else:
             return None
