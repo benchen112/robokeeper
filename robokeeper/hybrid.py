@@ -13,6 +13,9 @@ from .vision import AppearanceBallSegmenter, BallCandidate
 # Hough cost grows with the radius range. Acquisition scans of large motion
 # regions search larger circles on a copy where they are at most this many pixels.
 ACQUISITION_HOUGH_MAX_RADIUS = 48
+# Followed balls larger than this (about 1.4 m from the cameras) are searched
+# on a smaller copy, which keeps the searched radius range bounded.
+FOLLOW_HOUGH_MAX_RADIUS = 96
 # The remembered template is a 32 px patch, so matching it larger adds cost, not
 # detail. Close balls are matched on a copy where the template is this wide.
 TEMPLATE_MATCH_PX = 24
@@ -560,7 +563,10 @@ class HybridBallSegmenter(AppearanceBallSegmenter):
             if x0 == 0 or x1 == w:
                 max_r = self.max_radius
             min_r = self.min_radius
-            if self._hint is not None and (x0 <= cx <= x1 and y0 <= cy <= y1):
+            # Following a ball: only the predicted region is searched, for circles
+            # near the predicted size, even when the prediction has just left the
+            # frame (a rising chip); a 2-180 px search there took ~0.4 s.
+            if self._hint is not None:
                 min_r = max(min_r, int(radius*.60))
                 max_r = min(self.max_radius, int(radius*1.5))
             # Extend only image-border sides to propose partly visible circles.
@@ -570,6 +576,11 @@ class HybridBallSegmenter(AppearanceBallSegmenter):
             # Bound Hough work in large close-up regions. Small distant-ball
             # regions retain their native pixels; validation uses native gradients.
             area_scale = min(1., np.sqrt(250000 / padded.size))
+            if self._hint is not None and max_r > FOLLOW_HOUGH_MAX_RADIUS:
+                # A followed ball close to the cameras can be 100+ px: search a copy
+                # where it is at most FOLLOW_HOUGH_MAX_RADIUS (a 128 px ball took
+                # seconds at full size). Smaller balls keep native pixels.
+                area_scale = min(area_scale, FOLLOW_HOUGH_MAX_RADIUS / max_r)
             bands = [(min_r, max_r, area_scale)]
             split = ACQUISITION_HOUGH_MAX_RADIUS / area_scale
             if self._hint is None and min_r < split * .5 < split < max_r:

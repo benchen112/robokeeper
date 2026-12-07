@@ -226,6 +226,35 @@ class HybridTests(unittest.TestCase):
         for x in (frame.shape[1]+128.5, -128.5):
             segmenter.set_tracking_hint((x,100.),100.,30.)
             self.assertEqual(segmenter._template_proposals(frame),[])
+    def test_followed_ball_leaving_the_frame_keeps_a_narrow_circle_search(self):
+        # A rising chip predicted just above the top edge: the search must stay
+        # near the predicted size (a 2-180 px search there took ~0.4 s live).
+        import robokeeper.hybrid as hybrid
+        segmenter = HybridBallSegmenter(auto_floor=False, verify_appearance=False)
+        frames = []
+        for y in (90, 40):
+            frame = np.full((800, 1280), 90, np.uint8)
+            cv2.circle(frame, (300, y), 70, 230, -1)
+            frames.append(frame)
+        calls, real = [], cv2.HoughCircles
+
+        def spy(image, method, dp, min_dist, **kw):
+            calls.append(kw)
+            return real(image, method, dp, min_dist, **kw)
+
+        for frame in frames:  # builds the motion mask the search starts from
+            segmenter.find_candidates(frame)
+        segmenter.set_tracking_hint((300, -20), 70, 150)
+        hybrid.cv2.HoughCircles = spy
+        try:
+            segmenter._hough_proposals(cv2.GaussianBlur(frames[1], (3, 3), 0))
+        finally:
+            hybrid.cv2.HoughCircles = real
+        self.assertTrue(calls)
+        for kw in calls:
+            self.assertLessEqual(kw["maxRadius"], hybrid.FOLLOW_HOUGH_MAX_RADIUS + 1)
+            self.assertGreaterEqual(kw["minRadius"], 20)
+
 
 if __name__=='__main__':
     unittest.main()
