@@ -50,6 +50,8 @@ class DistanceCalibrationTests(unittest.TestCase):
         kept, info = fit_roll_calibration(pairs, TRUE, ball_radius_m=0.105, keep_disparity_offset=True)
         refit, _ = fit_roll_calibration(pairs, TRUE, ball_radius_m=0.105)
         self.assertEqual(kept.disparity_offset_px, TRUE.disparity_offset_px)
+        self.assertEqual(kept.method, "tape_distances_roll")  # a second roll refit keeps it too
+        self.assertEqual(refit.method, "provisional_from_roll")
         self.assertGreater(abs(refit.disparity_offset_px - TRUE.disparity_offset_px), 1.5)
         self.assertAlmostEqual(info["disparity_offset_from_ball_size_px"], refit.disparity_offset_px, delta=0.1)
 

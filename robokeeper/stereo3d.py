@@ -361,7 +361,9 @@ def fit_roll_calibration(pairs, base, ball_radius_m=0.11, rolling=True, min_pair
     spread = lambda v: round(float(np.percentile(v, 75) - np.percentile(v, 25)), 1)
     calibration = replace(
         base, cy=cy, camera_height_m=camera_height, disparity_offset_px=disparity_offset,
-        vertical_offset_px=vertical_offset, swap_eyes=bool(swap), method="provisional_from_roll",
+        vertical_offset_px=vertical_offset, swap_eyes=bool(swap),
+        # Remember a kept tape-measured offset so the next roll refit keeps it too.
+        method="tape_distances_roll" if keep_disparity_offset else "provisional_from_roll",
         notes=("Eye order, offsets" + (", horizon and camera height" if rolling else "")
                + " refit from a rolled ball (tools/calibrate_stereo.py roll); focal length and "
                "baseline kept from the previous calibration. Assumes parallel-ish cameras and "

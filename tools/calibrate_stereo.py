@@ -239,7 +239,8 @@ def calibrate_roll(args, eye_size):
     runs = ([(path, crossing, track_halves(clip_frames(path), eye_size)) for path, crossing in args.videos]
             if args.videos else [("live camera", None, track_halves(camera_frames(args, eye_size), eye_size))])
     pairs = [pair for _, _, results in runs for pair in both_eyes(results, eye_size)]
-    keep = base.method == "tape_distances" and not args.refit_disparity_offset
+    keep = (base.method in ("tape_distances", "tape_distances_roll")
+            and not args.refit_disparity_offset)
     if keep:
         logging.info("Keeping the disparity offset measured at known distances (%.1f px)",
                      base.disparity_offset_px)
