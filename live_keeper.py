@@ -19,6 +19,9 @@ On the Pi (Camarray stereo HAT); exposure is calibrated at startup (see below):
     python3 live_keeper.py
     # open http://<pi-ip>:8000/ and press Start just before kicking
 
+Every flag below can also be changed on the page (Settings): most take effect
+before the next kick; the rest restart this program with the new flags.
+
 Add --record to also save each armed kick's processed frames as a replayable
 clip in --record-dir (AVI + timestamp CSV, as record_stereo.py writes), for
 debugging a kick on the laptop with track_stereo.py or live_keeper.py --video.
@@ -91,6 +94,7 @@ from datetime import datetime
 from http.server import ThreadingHTTPServer
 import json
 import logging
+import os
 from pathlib import Path
 import sys
 import threading
@@ -103,6 +107,8 @@ import numpy as np
 from camera_stream import Handler
 from robokeeper.balls import BALLS
 from robokeeper.trajectory import Crossing
+from robokeeper.web_settings import (SettingsParser, command_line, flag_actions, parse_settings,
+                                     settings_argv, settings_schema)
 from robokeeper.commit import (Commit, FIRMWARE_ACCEL_RAD_S2, FIRMWARE_LIMIT_DEG,
                                FIRMWARE_MAX_ARM_DEG_S, CommitPolicy, ShotCommitter, move_time_s)
 from robokeeper.cooler import FanBoost, cpu_temp_c
@@ -124,6 +130,51 @@ STAGES = ("blur", "motion", "floor", "hough", "template", "checks", "classifier"
 
 
 FT_PER_M = 1 / 0.3048
+
+# Web settings panel (robokeeper/web_settings.py): page sections, in order.
+# Flags not listed here still appear, under "Other".
+SETTINGS_SECTIONS = (
+    ("Goalie arm (Pico)", ["pico", "pico_dry_run", "pico_invert", "pico_accel", "pico_speed",
+                           "pico_max_deg", "pico_port"]),
+    ("When to send the angle", ["commit_tolerance_ft", "commit_settle_s", "commit_min_samples",
+                                "commit_margin_s", "aim_when_lost", "lost_after_s",
+                                "lost_min_height_m"]),
+    ("Arm geometry", ["servo_x_m", "servo_height_m", "arm_plane_z_m", "arm_zero"]),
+    ("Ball and tracking", ["ball", "ball_radius_m", "drag_per_m", "appearance_model",
+                           "no_appearance_verifier", "min_ball_row", "any_height", "max_gap_s",
+                           "max_wait_s"]),
+    ("Runs and recording", ["test", "record", "runs_dir", "record_dir", "record_quality"]),
+    ("Camera and exposure", ["calibration", "camera_num", "eye_width", "eye_height", "fps",
+                             "swap_eyes", "exposure_us", "gain", "target_brightness",
+                             "blur_limit_us", "max_exposure_us", "meter_rows", "auto_exposure",
+                             "tuning_file"]),
+    ("Hobby servo (instead of the Pico)", ["servo", "servo_dry_run", "servo_pin", "servo_min_us",
+                                           "servo_max_us", "servo_invert", "servo_limit_deg",
+                                           "servo_return_s"]),
+    ("Page and performance", ["preview_fps", "armed_preview_fps", "opencv_threads",
+                              "sequential_eyes", "no_fan"]),
+    ("Replay", ["video", "timestamps", "autostart"]),
+)
+# Applied between kicks without a restart (LiveKeeper.apply_settings); any
+# other flag restarts live_keeper.py with the new command line.
+LIVE_SETTINGS = frozenset({
+    "pico_invert", "pico_accel", "pico_speed", "pico_max_deg",
+    "commit_tolerance_ft", "commit_settle_s", "commit_min_samples", "commit_margin_s",
+    "aim_when_lost", "lost_after_s", "lost_min_height_m",
+    "servo_x_m", "servo_height_m", "arm_plane_z_m", "arm_zero", "ball_radius_m",
+    "ball", "drag_per_m", "appearance_model", "no_appearance_verifier", "min_ball_row",
+    "any_height", "max_gap_s", "max_wait_s",
+    "test", "record", "runs_dir", "record_dir", "record_quality",
+    "servo_invert", "servo_limit_deg", "servo_return_s",
+    "preview_fps", "armed_preview_fps", "opencv_threads", "sequential_eyes"})
+TRACKER_SETTINGS = frozenset({"ball", "appearance_model", "no_appearance_verifier",
+                              "min_ball_row", "any_height", "max_gap_s"})
+# Not offered on the page: they would take the page itself away.
+HIDDEN_SETTINGS = frozenset({"headless", "no_serve", "host", "port"})
+# Set on a restart from the page: the flags to go back to if the new ones fail
+# at startup, and a message for the page.
+FALLBACK_ENV = "ROBOKEEPER_FALLBACK_ARGV"
+NOTICE_ENV = "ROBOKEEPER_NOTICE"
 
 
 def m_ft(value, signed=True):
@@ -175,17 +226,7 @@ class LiveKeeper:
         self.aimed = None  # the crossing the servo was last pointed at
         self.calibration = calibration
         self.args = args
-        min_row = None if args.any_height else (
-            args.min_ball_row if args.min_ball_row is not None else round(calibration.cy - 100))
-        options = SimpleNamespace(detector="hybrid", min_radius=3, max_radius=None,
-                                  no_auto_floor=False,
-                                  no_appearance_verifier=args.no_appearance_verifier,
-                                  appearance_model=args.appearance_model,
-                                  moving_camera=False, min_ball_row=min_row,
-                                  max_gap_s=args.max_gap_s)
-        logging.info("New balls must be centered below row %s; track kept over gaps up to %.2f s",
-                     min_row, args.max_gap_s)
-        self.trackers = [make_tracker(options)[0] for _ in range(2)]
+        self.trackers = self._make_trackers(args)
         # Two threads track the eyes side by side; on the laptop the GIL made that
         # slower than one eye after the other (--sequential-eyes), so compare both.
         self.pool = ThreadPoolExecutor(1 if args.sequential_eyes else 2)
@@ -208,12 +249,34 @@ class LiveKeeper:
         self.first_ts = self.last_ts = None
         self.error = None
         self.stopping = False
+        # Web settings panel: the flags this run was started with, a restart
+        # request (new flags), and a message for the page after a restart.
+        self.argv = []
+        self.restart_argv = None
+        self.configuring = False
+        self.notice = None
+        self.boot = time.time()
+
+    def _make_trackers(self, args):
+        min_row = None if args.any_height else (
+            args.min_ball_row if args.min_ball_row is not None else round(self.calibration.cy - 100))
+        options = SimpleNamespace(detector="hybrid", min_radius=3, max_radius=None,
+                                  no_auto_floor=False,
+                                  no_appearance_verifier=args.no_appearance_verifier,
+                                  appearance_model=args.appearance_model,
+                                  moving_camera=False, min_ball_row=min_row,
+                                  max_gap_s=args.max_gap_s)
+        logging.info("New balls must be centered below row %s; track kept over gaps up to %.2f s",
+                     min_row, args.max_gap_s)
+        return [make_tracker(options)[0] for _ in range(2)]
 
     # --- controls (web threads) ---
     def start_kick(self):
         with self.lock:
             if self.session and not self.session.finished:
                 return False, "A kick is already armed"
+            if self.configuring or self.restart_argv is not None:
+                return False, "Settings are being applied"
             for tracker in self.trackers:
                 tracker.reset()
             for trail in self.trails:
@@ -227,6 +290,7 @@ class LiveKeeper:
                 return False, (f"The arm is still out or returning (about "
                                f"{self.pico_busy_until - time.monotonic():.0f} s more)")
             self.servo_moves, self.aimed = [], None
+            self.notice = None  # the restart message has been seen by now
             if self.pico:
                 self.committer = ShotCommitter(self._aim, self._arm_travel_s, self.commit_policy())
             if self.servo:
@@ -324,6 +388,74 @@ class LiveKeeper:
             time.sleep(.6)  # let it get there before the pulses stop
             self.servo.relax()
 
+    def apply_settings(self, new, argv):
+        """Between kicks, take the LIVE_SETTINGS of ``new`` (parsed and resolved
+        flags) without a restart: rebuild the trackers, folders and thread pools
+        they feed, and send a new accel or speed to the Pico."""
+        with self.lock:
+            if self.session and not self.session.finished:
+                return False, "Wait for this kick's result first"
+            if self.configuring or self.restart_argv is not None:
+                return False, "Settings are already being applied"
+            self.configuring = True
+        try:
+            return self._apply_settings(new, argv)
+        except (ValueError, RuntimeError, OSError) as exc:
+            return False, str(exc)
+        finally:
+            self.configuring = False
+
+    def _apply_settings(self, new, argv):
+        old = self.args
+        if self.pico:
+            limit = self.pico.firmware_info["limit_deg"]
+            if new.pico_max_deg is None:
+                new.pico_max_deg = limit
+            elif not 0 < new.pico_max_deg <= limit:
+                raise ValueError(f"--pico-max-deg {new.pico_max_deg:g}: the Pico firmware allows "
+                                 f"up to {limit:g}")
+            new.servo_limit_deg = new.pico_max_deg
+        runs_folder = session_folder(new.runs_dir, new.test) if new.runs_dir else None
+        clips_folder = session_folder(new.record_dir, new.test)
+        changed = sorted(k for k in LIVE_SETTINGS if getattr(new, k) != getattr(old, k))
+        if self.pico and {"pico_accel", "pico_speed"} & set(changed):
+            if not self.pico_ready():
+                raise RuntimeError("The arm is still out or returning; apply again once it is back")
+            info = self.pico.connect(accel=new.pico_accel, speed=new.pico_speed)
+            new.pico_accel, new.pico_speed = info["accel"], info["speed"]
+        trackers = self._make_trackers(new) if TRACKER_SETTINGS & set(changed) else None
+        with self.lock:
+            for key in LIVE_SETTINGS:
+                setattr(old, key, getattr(new, key))
+            if trackers:
+                self.trackers = trackers
+            self.runs_folder, self.clips_folder = runs_folder, clips_folder
+            if "sequential_eyes" in changed:
+                self.pool.shutdown(wait=False)
+                self.pool = ThreadPoolExecutor(1 if old.sequential_eyes else 2)
+            if old.record and self.encode_pool is None:
+                self.encode_pool = ThreadPoolExecutor(2)
+            if self.servo:
+                self.servo.invert, self.servo.limit_deg = old.servo_invert, old.servo_limit_deg
+            if self.pico:
+                self.pico.invert, self.pico.limit_deg = old.pico_invert, old.pico_max_deg
+            cv2.setNumThreads(old.opencv_threads)
+            self.argv = list(argv)
+        message = ("Applied: " + ", ".join("--" + k.replace("_", "-") for k in changed)
+                   if changed else "Nothing changed")
+        logging.info("%s (from the web page)", message)
+        return True, message
+
+    def request_restart(self, argv):
+        with self.lock:
+            if self.session and not self.session.finished:
+                return False, "Wait for this kick's result first"
+            if self.configuring or self.restart_argv is not None:
+                return False, "Settings are already being applied"
+            self.restart_argv = list(argv)
+        logging.info("Restarting from the web page: %s", command_line("live_keeper.py", argv))
+        return True, "Restarting with the new settings"
+
     def cancel(self):
         with self.lock:
             if not self.session or self.session.finished:
@@ -346,6 +478,9 @@ class LiveKeeper:
                 "stats": self._stats(),
                 "history": list(self.history),
                 "error": self.error or getattr(self.source, "error", None),
+                "notice": self.notice,
+                "boot": self.boot,
+                "restarting": self.restart_argv is not None,
             }
 
     # --- worker ---
@@ -614,13 +749,38 @@ PAGE = """<!doctype html>
  #start{background:#1d7a3d;border-color:#4fd17d} button:disabled{opacity:.4;cursor:default}
  .state{font-size:20px;font-weight:600} .big{font-size:30px;font-weight:700}
  table{border-collapse:collapse;font-size:15px;width:100%} td,th{border-bottom:1px solid #2c3a48;padding:5px 10px 5px 0;text-align:left}
- .muted{color:#9fb0c0;font-size:14px} .err{color:#ff8a80}
+ .muted{color:#9fb0c0;font-size:14px} .err{color:#ff8a80} .notice{color:#ffd479}
+ details.box{margin:14px 0;border:1px solid #2c3a48;border-radius:8px;padding:6px 14px 12px}
+ details.box>summary{cursor:pointer;font-size:17px;font-weight:600;padding:6px 0}
+ fieldset{border:1px solid #2c3a48;border-radius:8px;margin:12px 0 0;padding:6px 12px 12px}
+ legend{color:#9fb0c0;font-weight:600;padding:0 6px}
+ .fields{display:grid;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));gap:12px 20px}
+ .field label{display:flex;gap:8px;align-items:center;font:14px ui-monospace,monospace;flex-wrap:wrap}
+ .field input[type=text],.field input[type=number],.field select{width:100%;box-sizing:border-box;margin-top:3px;font:15px system-ui,sans-serif;padding:5px 7px;border-radius:6px;border:1px solid #536475;background:#0b1015;color:inherit}
+ .field input[type=checkbox]{width:18px;height:18px}
+ .field .help{color:#9fb0c0;font-size:13px;margin-top:3px} .field .now{color:#ffd479;font-size:13px}
+ .field.changed input,.field.changed select{border-color:#ffd479;outline:1px solid #ffd479}
+ .field.changed label{color:#ffd479}
+ .tag{font:11px system-ui,sans-serif;border:1px solid #536475;border-radius:4px;padding:0 5px;color:#9fb0c0}
+ #apply{background:#1d5a7a;border-color:#4fa8d1} #apply.restart{background:#7a5a1d;border-color:#d1a84f}
+ code{font:13px ui-monospace,monospace;word-break:break-all;color:#cfe3f5}
 </style></head><body>
 <h1>Robokeeper live kick test</h1>
 <img src="/stream.mjpg" alt="Live stereo view">
 <div><button id="start">Start</button><button id="cancel">Cancel</button>
 <span class="state" id="state">…</span> <span class="err" id="error"></span></div>
+<div class="notice" id="notice"></div>
 <div id="live" class="muted"></div>
+<details class="box" id="settings-box"><summary>Settings</summary>
+<p class="muted">Every command-line flag. Changes apply between kicks; fields tagged
+<span class="tag">restart</span> restart live_keeper.py instead (the camera recalibrates its
+exposure and the Pico reconnects, a few seconds), and if the new settings fail to start it comes
+back with the previous ones. Empty fields use the automatic value shown in grey.</p>
+<div id="settings">Loading…</div>
+<div><button id="apply" disabled>Apply</button><button id="undo" disabled>Undo changes</button>
+<span id="apply-msg"></span></div>
+<p class="muted">Same as running: <code id="command"></code></p>
+</details>
 <h2>Result</h2><div id="result" class="muted">No kick yet.</div>
 <h2>Previous kicks</h2>
 <table><thead><tr><th>Finished</th><th>Reason</th><th>Crossing x</th><th>Height</th><th>±</th><th>Measurements (z range)</th><th>First prediction</th><th>Processing</th></tr></thead><tbody id="history"></tbody></table>
@@ -649,9 +809,15 @@ $('start').onclick = () => post('/start');
 $('cancel').onclick = () => post('/cancel');
 async function poll() {
   let s;
-  try { s = await (await fetch('/status')).json(); } catch (e) { $('state').textContent = 'Disconnected'; return; }
+  try { s = await (await fetch('/status')).json(); } catch (e) { $('state').textContent = restarting ? 'Restarting…' : 'Disconnected'; return; }
+  if (boot === null) boot = s.boot;
+  else if (s.boot !== boot) { location.reload(); return; }
+  if (s.restarting) restarting = true;
+  idle = s.state === 'idle';
+  $('notice').textContent = s.notice || '';
+  updateApply();
   $('state').textContent = {idle: 'Idle – press Start, then kick', armed: 'Armed – waiting for the ball', tracking: 'Tracking'}[s.state];
-  $('start').disabled = s.state !== 'idle';
+  $('start').disabled = s.state !== 'idle' || restarting;
   $('cancel').disabled = s.state === 'idle';
   $('error').textContent = s.error || '';
   const sess = s.session;
@@ -673,7 +839,71 @@ async function poll() {
     <td>${h.first_prediction ? `at z ${h.first_prediction.made_at.z_m.toFixed(1)} m, ${h.first_prediction.time_to_cross_s.toFixed(2)} s ahead, x ${m(h.first_prediction.x_m)}` : '–'}</td>
     <td>${h.stats ? `${h.stats.processed_fps ?? '–'} pairs/s` : '–'}</td></tr>`).join('');
 }
-setInterval(poll, 300); poll();
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'})[c]);
+let settings = null, boot = null, restarting = false, idle = false;
+const fields = () => settings ? settings.sections.flatMap(sec => sec.fields) : [];
+const inputOf = f => $('f_' + f.dest);
+const valueOf = f => f.kind === 'switch' ? inputOf(f).checked : inputOf(f).value.trim();
+const changed = () => fields().filter(f => valueOf(f) !== (f.kind === 'switch' ? !!f.value : f.value));
+function fieldHtml(f) {
+  const id = 'f_' + f.dest;
+  const tag = f.live ? '' : ' <span class="tag">restart</span>';
+  let input, now = '';
+  if (f.kind === 'switch') {
+    input = `<input type="checkbox" id="${id}"${f.value ? ' checked' : ''}>`;
+    if (f.effective !== null) now = `<div class="now">running: ${f.effective ? 'on' : 'off'}</div>`;
+  } else {
+    const auto = f.value === '' ? (f.effective ?? '') : '';
+    if (f.value !== '' && f.effective !== null) now = `<div class="now">running: ${esc(f.effective)}</div>`;
+    if (f.kind === 'choice') {
+      const options = (f.default === '' ? [''] : []).concat(f.choices);
+      input = `<select id="${id}">` + options.map(c => `<option value="${esc(c)}"${c === f.value ? ' selected' : ''}>${c === '' ? 'auto' + (auto ? ': ' + esc(auto) : '') : esc(c)}</option>`).join('') + '</select>';
+    } else {
+      input = `<input type="${f.kind === 'number' ? 'number' : 'text'}" step="${f.step}" id="${id}" value="${esc(f.value)}" placeholder="${esc(auto ? 'auto: ' + auto : 'not set')}">`;
+    }
+  }
+  const head = f.kind === 'switch' ? `<label for="${id}">${input} ${esc(f.flag)}${tag}</label>` : `<label for="${id}">${esc(f.flag)}${tag}</label>${input}`;
+  return `<div class="field" id="w_${f.dest}">${head}${now}<div class="help">${esc(f.help)}</div></div>`;
+}
+function renderSettings() {
+  $('settings').innerHTML = settings.sections.map(sec => `<fieldset><legend>${esc(sec.title)}</legend><div class="fields">` + sec.fields.map(fieldHtml).join('') + '</div></fieldset>').join('');
+  for (const f of fields()) for (const ev of ['input', 'change']) inputOf(f).addEventListener(ev, updateApply);
+  $('command').textContent = settings.command;
+  updateApply();
+}
+function updateApply() {
+  if (!settings) return;
+  const diff = changed(), names = new Set(diff.map(f => f.dest));
+  for (const f of fields()) $('w_' + f.dest).classList.toggle('changed', names.has(f.dest));
+  const restart = diff.some(f => !f.live);
+  $('apply').textContent = restart ? 'Apply and restart' : 'Apply';
+  $('apply').classList.toggle('restart', restart);
+  $('apply').disabled = !diff.length || !idle || restarting;
+  $('undo').disabled = !diff.length || restarting;
+}
+async function loadSettings() {
+  try { settings = await (await fetch('/settings')).json(); renderSettings(); }
+  catch (e) { $('settings').textContent = 'Could not load the settings: ' + e; }
+}
+$('undo').onclick = () => { renderSettings(); $('apply-msg').textContent = ''; };
+$('apply').onclick = async () => {
+  const diff = changed();
+  if (diff.some(f => !f.live) && !confirm('Restart live_keeper with these settings? The camera recalibrates and the Pico reconnects (a few seconds).')) return;
+  const values = Object.fromEntries(fields().map(f => [f.dest, valueOf(f)]));
+  $('apply').disabled = true;
+  $('apply-msg').className = 'muted'; $('apply-msg').textContent = 'Applying…';
+  try {
+    const body = await (await fetch('/settings', {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({values})})).json();
+    $('apply-msg').className = body.ok ? 'notice' : 'err';
+    $('apply-msg').textContent = body.message;
+    if (body.restart) { restarting = true; $('apply-msg').textContent = 'Restarting… the page reloads when it is back'; }
+    else if (body.ok) await loadSettings();
+  } catch (e) { $('apply-msg').className = 'err'; $('apply-msg').textContent = 'Failed: ' + e; }
+  updateApply();
+};
+$('settings-box').open = localStorage.getItem('settingsOpen') === '1';
+$('settings-box').addEventListener('toggle', () => localStorage.setItem('settingsOpen', $('settings-box').open ? '1' : '0'));
+setInterval(poll, 300); poll(); loadSettings();
 </script></body></html>
 """
 
@@ -722,16 +952,57 @@ class KeeperHandler(Handler):
             self.wfile.write(body)
         elif self.path == "/status":
             self._json(self.keeper.status())
+        elif self.path == "/settings":
+            self._json(self.settings())
         else:
             super().do_GET()
 
+    def settings(self):
+        keeper = self.keeper
+        parser = build_parser()
+        return {"sections": settings_schema(parser, parse_settings(parser, keeper.argv),
+                                            keeper.args, SETTINGS_SECTIONS, LIVE_SETTINGS,
+                                            HIDDEN_SETTINGS),
+                "command": command_line("live_keeper.py", keeper.argv)}
+
     def do_POST(self):
+        if self.path == "/settings":
+            self._post_settings()
+            return
         actions = {"/start": self.keeper.start_kick, "/cancel": self.keeper.cancel}
         if self.path not in actions:
             self.send_error(404)
             return
         ok, message = actions[self.path]()
         self._json({"ok": ok, "message": message})
+
+    def _post_settings(self):
+        """Apply the form: between kicks if only LIVE_SETTINGS changed, else restart."""
+        keeper = self.keeper
+        try:
+            length = int(self.headers.get("Content-Length") or 0)
+            values = json.loads(self.rfile.read(length) or b"{}").get("values", {})
+            parser = build_parser()
+            current = parse_settings(parser, keeper.argv)
+            argv = settings_argv(parser, values, current)
+            requested = parse_settings(parser, argv)
+            new = resolve_args(parser, parse_settings(parser, argv))
+        except (ValueError, TypeError, AttributeError) as exc:
+            self._json({"ok": False, "message": f"Not applied: {exc}"})
+            return
+        restart = sorted(a.dest for a in flag_actions(parser)
+                         if a.dest not in LIVE_SETTINGS
+                         and getattr(requested, a.dest) != getattr(current, a.dest))
+        if restart:
+            ok, message = keeper.request_restart(argv)
+            self._json({"ok": ok, "message": message, "restart": ok,
+                        "command": command_line("live_keeper.py", argv)})
+            if ok:
+                keeper.stopping = True  # after the reply: main() restarts the program
+            return
+        ok, message = keeper.apply_settings(new, argv)
+        self._json({"ok": ok, "message": message, "restart": False,
+                    "command": command_line("live_keeper.py", keeper.argv)})
 
     def log_message(self, *args):
         pass  # status polling would flood the terminal
@@ -771,9 +1042,9 @@ def connect_pico(args):
     return pico
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__,
-                                     formatter_class=argparse.RawDescriptionHelpFormatter)
+def build_parser():
+    parser = SettingsParser(description=__doc__,
+                            formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--video", type=Path, help="Replay a packed stereo clip instead of the camera")
     parser.add_argument("--timestamps", type=Path, help="Replay timestamp CSV (default: same name)")
     parser.add_argument("--autostart", action="store_true", help="Arm on the first frame")
@@ -886,7 +1157,11 @@ def main():
                         help="Track the two eyes one after the other instead of in 2 threads")
     parser.add_argument("--no-fan", action="store_true",
                         help="Leave the cooler under the kernel's temperature control")
-    args = parser.parse_args()
+    return parser
+
+
+def resolve_args(parser, args):
+    """Check the flags and fill in the defaults that depend on others (ball, arm)."""
     if args.headless and args.record:
         parser.error("--headless measures tracking alone; drop --record")
     if args.no_serve and not args.headless and not (args.video and args.autostart):
@@ -906,6 +1181,13 @@ def main():
     args.appearance_model = args.appearance_model or ball.appearance_model_path
     args.autostart = args.autostart or bool(args.headless and args.video)
     check_exposure_arguments(parser, args)
+    return args
+
+
+def main(argv=None):
+    argv = sys.argv[1:] if argv is None else list(argv)
+    parser = build_parser()
+    args = resolve_args(parser, parser.parse_args(argv))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s: %(message)s",
                         datefmt="%H:%M:%S")
     cv2.setNumThreads(args.opencv_threads)
@@ -945,6 +1227,8 @@ def main():
                      args.servo_pin, " (dry run)" if arm.dry_run else "", args.servo_height_m,
                      args.servo_x_m, args.ball_radius_m)
     keeper = LiveKeeper(source, calibration, args, arm, pico)
+    keeper.argv = argv
+    keeper.notice = os.environ.pop(NOTICE_ENV, None)
     preview = server = None
     try:
         if not args.no_serve:
@@ -956,6 +1240,7 @@ def main():
             threading.Thread(target=keeper.preview_loop, args=(preview,), daemon=True).start()
             logging.info("Open http://<pi-ip>:%d/ (find the IP with hostname -I); Ctrl+C to stop",
                          args.port)
+        os.environ.pop(FALLBACK_ENV, None)  # started: a later failure is not the new flags' fault
         if args.autostart:
             keeper.start_kick()
         if not args.video:
@@ -966,8 +1251,8 @@ def main():
         keeper.run()
         if args.video and not args.no_serve:
             logging.info("Replay finished; page stays up until Ctrl+C")
-            while True:
-                time.sleep(1)
+            while not keeper.stopping:
+                time.sleep(.2)
     except KeyboardInterrupt:
         pass
     finally:
@@ -991,6 +1276,31 @@ def main():
             fan.close()
     if args.no_serve and not args.headless:
         print(json.dumps(keeper.status()["history"][:1], indent=1))
+    if keeper.restart_argv is not None:
+        restart(keeper.restart_argv, fallback=keeper.argv,
+                notice="Restarted with the new settings")
+
+
+def restart(argv, fallback=None, notice=None):
+    """Replace this process with live_keeper.py started with ``argv``.
+
+    Waits for clips still being written. ``fallback``: the flags to go back to
+    if the new ones fail at startup; ``notice``: shown on the page afterwards.
+    """
+    for thread in threading.enumerate():
+        if thread is not threading.current_thread() and not thread.daemon:
+            thread.join(timeout=60)  # clips still being written
+    atexit._run_exitfuncs()  # exec skips them: fan back to automatic, Pico port closed
+    if fallback is not None:
+        os.environ[FALLBACK_ENV] = json.dumps(list(fallback))
+    else:
+        os.environ.pop(FALLBACK_ENV, None)
+    if notice:
+        os.environ[NOTICE_ENV] = notice
+    sys.stdout.flush()
+    sys.stderr.flush()
+    script = os.path.abspath(__file__)
+    os.execv(sys.executable, [sys.executable, script, *argv])
 
 
 if __name__ == "__main__":
@@ -998,4 +1308,10 @@ if __name__ == "__main__":
         main()
     except (RuntimeError, ValueError, OSError, ImportError) as exc:
         logging.error("%s", exc)
+        fallback = os.environ.pop(FALLBACK_ENV, None)
+        if fallback is not None:
+            # The settings from the page failed at startup: back to the ones that worked.
+            logging.error("Going back to the previous settings")
+            restart(json.loads(fallback),
+                    notice=f"The new settings failed at startup ({exc}); back on the previous ones")
         sys.exit(1)

@@ -78,6 +78,11 @@ python3 live_keeper.py --ball dodgeball --pico --pico-dry-run --pico-accel 75 --
     --servo-height-m 0.052 --servo-x-m 0 --arm-plane-z-m 0.131 --test demo_dry --record
 ```
 
+Or start it plainly (`python3 live_keeper.py`) and set everything on the page: the
+**Settings** panel lists every flag below. Most apply between kicks; camera, exposure and
+turning the Pico or servo on or off restart the program with the new flags (if they fail to
+start, it comes back on the previous ones). The panel also shows the matching terminal command.
+
 Live: the same command without `--pico-dry-run`. Open `http://<pi-ip>:8000/`, press **Start**,
 and kick. Each kick prints its predictions, a `COMMIT` line and the result, and is saved
 to `runs/<date>/<n>_<test>/kick_*.json` (plus a stereo video with `--record`). Type the
