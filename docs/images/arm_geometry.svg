@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 680" width="1200" height="680" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#52514e"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="680" fill="#fcfcfb"/>
+  <text x="40" y="48" font-size="26" font-weight="bold" fill="#0b0b0b">From predicted crossing to arm angle</text>
+  <text x="40" y="78" font-size="16" fill="#52514e">The arm stands upright at 0° and swings sideways in a plane just in front of the cameras (drawn to scale, 1 m = 400 px).</text>
+
+  <g transform="translate(0,60)">
+    <!-- FRONT VIEW -->
+    <text x="40" y="60" font-size="15" font-weight="bold" fill="#52514e">FRONT VIEW (from behind the cameras)</text>
+    <line x1="20" y1="470" x2="720" y2="470" stroke="#52514e" stroke-width="2"/>
+    <text x="30" y="492" font-size="13" fill="#52514e">floor</text>
+    <!-- cameras behind the arm -->
+    <rect x="282" y="446" width="36" height="24" rx="4" fill="#d9d8d3"/>
+    <rect x="402" y="446" width="36" height="24" rx="4" fill="#d9d8d3"/>
+    <text x="300" y="488" font-size="12" fill="#52514e" text-anchor="middle">L lens</text>
+    <text x="420" y="488" font-size="12" fill="#52514e" text-anchor="middle">R lens</text>
+    <!-- limits -->
+    <line x1="360" y1="449.2" x2="686.3" y2="297.1" stroke="#9c9b97" stroke-width="2" stroke-dasharray="3 5"/>
+    <line x1="360" y1="449.2" x2="33.7" y2="297.1" stroke="#9c9b97" stroke-width="2" stroke-dasharray="3 5"/>
+    <text x="672" y="288" font-size="13" fill="#52514e" text-anchor="end">+65° limit</text>
+    <text x="34" y="292" font-size="13" fill="#52514e">−65° limit</text>
+    <!-- upright (0 deg) -->
+    <line x1="360" y1="449.2" x2="360" y2="69.2" stroke="#9c9b97" stroke-width="10" stroke-linecap="round" opacity="0.45"/>
+    <text x="372" y="84" font-size="13" fill="#52514e">0° = straight up (rest)</text>
+    <!-- swung arm -->
+    <line x1="360" y1="449.2" x2="616.1" y2="168.4" stroke="#257de0" stroke-width="12" stroke-linecap="round"/>
+    <!-- ball at predicted crossing -->
+    <circle cx="580" cy="208" r="42" fill="#f47230" fill-opacity="0.9" stroke="#fcfcfb" stroke-width="2"/>
+    <text x="630" y="200" font-size="13" fill="#0b0b0b">predicted</text>
+    <text x="630" y="216" font-size="13" fill="#0b0b0b">crossing</text>
+    <!-- pivot -->
+    <circle cx="360" cy="449.2" r="7" fill="#0b0b0b"/>
+    <text x="170" y="424" font-size="13" fill="#0b0b0b">pivot 2.05 in</text>
+    <text x="170" y="440" font-size="13" fill="#0b0b0b">above the floor</text>
+    <!-- angle arc -->
+    <path d="M360,349.2 A100,100 0 0 1 427.4,375.3" fill="none" stroke="#0b0b0b" stroke-width="2"/>
+    <text x="378" y="338" font-size="18" font-weight="bold" fill="#0b0b0b">θ</text>
+    <!-- dimensions -->
+    <line x1="360" y1="512" x2="580" y2="512" stroke="#52514e" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <text x="470" y="532" font-size="13" fill="#52514e" text-anchor="middle">x: across, from the midpoint between the lenses</text>
+    <line x1="712" y1="470" x2="712" y2="210" stroke="#52514e" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <text x="728" y="340" font-size="13" fill="#52514e" transform="rotate(-90 728 340)" text-anchor="middle">ball center: height + radius</text>
+    <text x="40" y="565" font-size="17" fill="#0b0b0b">θ = atan2( x − pivot x ,  height + ball radius − pivot height )</text>
+    <text x="40" y="589" font-size="13" fill="#52514e">robokeeper/servo.py arm_angle_deg(..., zero="up"), clamped to --pico-max-deg</text>
+
+    <!-- SIDE VIEW -->
+    <line x1="750" y1="20" x2="750" y2="560" stroke="#e4e3df" stroke-width="2"/>
+    <text x="780" y="60" font-size="15" font-weight="bold" fill="#52514e">SIDE VIEW</text>
+    <line x1="770" y1="470" x2="1190" y2="470" stroke="#52514e" stroke-width="2"/>
+    <rect x="782" y="446" width="22" height="24" rx="4" fill="#d9d8d3"/>
+    <text x="793" y="500" font-size="12" fill="#52514e" text-anchor="middle">lenses</text>
+    <!-- arm plane -->
+    <line x1="856" y1="110" x2="856" y2="470" stroke="#257de0" stroke-width="2" stroke-dasharray="6 5"/>
+    <line x1="856" y1="449.2" x2="856" y2="150" stroke="#257de0" stroke-width="10" stroke-linecap="round"/>
+    <circle cx="856" cy="449.2" r="7" fill="#0b0b0b"/>
+    <line x1="804" y1="520" x2="856" y2="520" stroke="#52514e" stroke-width="1.5" marker-start="url(#arrow)" marker-end="url(#arrow)"/>
+    <text x="830" y="545" font-size="13" fill="#52514e" text-anchor="middle">5.15 in</text>
+    <text x="870" y="110" font-size="13" fill="#0b0b0b">arm plane: crossings are</text>
+    <text x="870" y="126" font-size="13" fill="#0b0b0b">predicted here (--arm-plane-z-m)</text>
+    <!-- ball path -->
+    <path d="M1190,400 Q1020,150 880,208" fill="none" stroke="#f47230" stroke-width="2" stroke-dasharray="7 6" marker-end="url(#arrow)"/>
+    <circle cx="1060" cy="262" r="42" fill="#f47230" fill-opacity="0.9" stroke="#fcfcfb" stroke-width="2"/>
+    <text x="1060" y="350" font-size="13" fill="#52514e" text-anchor="middle">ball from the kicker (~11 m)</text>
+  </g>
+</svg>
