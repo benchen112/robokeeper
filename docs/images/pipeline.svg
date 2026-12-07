@@ -1,0 +1,89 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 520" width="1200" height="520" font-family="Helvetica, Arial, sans-serif">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M0,0 L10,5 L0,10 z" fill="#52514e"/>
+    </marker>
+  </defs>
+  <rect width="1200" height="520" fill="#fcfcfb"/>
+  <text x="40" y="48" font-size="26" font-weight="bold" fill="#0b0b0b">How a shot is stopped</text>
+  <text x="40" y="78" font-size="16" fill="#52514e">Every stereo frame pair (60 fps) runs through the Raspberry Pi 5; one angle per shot goes to the Pico 2.</text>
+
+  <!-- Raspberry Pi group -->
+  <rect x="20" y="100" width="1160" height="222" rx="14" fill="none" stroke="#c9c8c3" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="40" y="128" font-size="15" font-weight="bold" fill="#52514e">RASPBERRY PI 5 · live_keeper.py</text>
+
+  <!-- Row 1 boxes -->
+  <g font-size="14" fill="#52514e">
+    <rect x="40" y="145" width="200" height="155" rx="10" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+    <text x="56" y="175" font-size="17" font-weight="bold" fill="#0b0b0b">Stereo camera</text>
+    <text x="56" y="202">Arducam OV9281 pair</text>
+    <text x="56" y="222">2560 × 800 mono, split</text>
+    <text x="56" y="242">into left + right eyes</text>
+    <text x="56" y="262">30 cm apart, ~1 ms</text>
+    <text x="56" y="282">exposure (little blur)</text>
+
+    <rect x="270" y="145" width="200" height="155" rx="10" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+    <text x="286" y="175" font-size="17" font-weight="bold" fill="#0b0b0b">Ball tracker ×2</text>
+    <text x="286" y="202">one per eye, 2 threads</text>
+    <text x="286" y="222">motion → circle (Hough)</text>
+    <text x="286" y="242">→ template match</text>
+    <text x="286" y="262">→ HOG ball classifier</text>
+    <text x="286" y="282">robokeeper/hybrid.py</text>
+
+    <rect x="500" y="145" width="200" height="155" rx="10" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+    <text x="516" y="175" font-size="17" font-weight="bold" fill="#0b0b0b">Triangulation</text>
+    <text x="516" y="202">calibrated stereo pair</text>
+    <text x="516" y="222">→ 3D ball position:</text>
+    <text x="516" y="242">x across, height,</text>
+    <text x="516" y="262">distance from cameras</text>
+    <text x="516" y="282">robokeeper/stereo3d.py</text>
+
+    <rect x="730" y="145" width="200" height="155" rx="10" fill="#ffffff" stroke="#257de0" stroke-width="2"/>
+    <text x="746" y="175" font-size="17" font-weight="bold" fill="#0b0b0b">Trajectory fit</text>
+    <text x="746" y="202">rolling or airborne</text>
+    <text x="746" y="222">(gravity) + air drag</text>
+    <text x="746" y="242">→ where and when it</text>
+    <text x="746" y="262">crosses the arm plane</text>
+    <text x="746" y="282">robokeeper/trajectory.py</text>
+
+    <rect x="960" y="145" width="200" height="155" rx="10" fill="#ffffff" stroke="#f47230" stroke-width="2"/>
+    <text x="976" y="175" font-size="17" font-weight="bold" fill="#0b0b0b">Shot committer</text>
+    <text x="976" y="202">sends ONE angle when</text>
+    <text x="976" y="222">predictions agree for</text>
+    <text x="976" y="242">0.2 s, or at the deadline</text>
+    <text x="976" y="262">(arm travel + margin)</text>
+    <text x="976" y="282">robokeeper/commit.py</text>
+  </g>
+  <g stroke="#52514e" stroke-width="2" marker-end="url(#arrow)">
+    <line x1="240" y1="222" x2="268" y2="222"/>
+    <line x1="470" y1="222" x2="498" y2="222"/>
+    <line x1="700" y1="222" x2="728" y2="222"/>
+    <line x1="930" y1="222" x2="958" y2="222"/>
+  </g>
+
+  <!-- Row 2 -->
+  <path d="M1060,300 L1060,395 L938,395" fill="none" stroke="#52514e" stroke-width="2" marker-end="url(#arrow)"/>
+  <text x="1070" y="372" font-size="14" fill="#52514e">USB serial</text>
+  <text x="1070" y="390" font-size="14" fill="#52514e">"42.5" (degrees)</text>
+
+  <g font-size="14" fill="#52514e">
+    <rect x="730" y="370" width="206" height="120" rx="10" fill="#ffffff" stroke="#00b894" stroke-width="2"/>
+    <text x="746" y="400" font-size="17" font-weight="bold" fill="#0b0b0b">Pico 2</text>
+    <text x="746" y="425">toss_motion_control_USB</text>
+    <text x="746" y="445">trapezoid move, holds 3 s,</text>
+    <text x="746" y="465">returns to 0 (upright)</text>
+
+    <rect x="500" y="370" width="200" height="120" rx="10" fill="#ffffff" stroke="#00b894" stroke-width="2"/>
+    <text x="516" y="400" font-size="17" font-weight="bold" fill="#0b0b0b">Motor + goalie arm</text>
+    <text x="516" y="425">10:1 gear, ±65° limit</text>
+    <text x="516" y="445">upright at 0°, swings</text>
+    <text x="516" y="465">5.15 in in front of lenses</text>
+
+    <rect x="40" y="370" width="430" height="120" rx="10" fill="#f3f2ee" stroke="#c9c8c3" stroke-width="2"/>
+    <text x="56" y="400" font-size="17" font-weight="bold" fill="#0b0b0b">Also saved per kick</text>
+    <text x="56" y="425">runs/&lt;date&gt;/&lt;test&gt;/kick_*.json: every 3D point, prediction,</text>
+    <text x="56" y="445">commit, timing per stage · --record: stereo video</text>
+    <text x="56" y="465">Web page at http://&lt;pi&gt;:8000: preview, Start, results</text>
+  </g>
+  <line x1="730" y1="430" x2="702" y2="430" stroke="#52514e" stroke-width="2" marker-end="url(#arrow)"/>
+</svg>

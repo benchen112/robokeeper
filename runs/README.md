@@ -17,6 +17,26 @@ Note: the Pi has no clock battery. The `kick_20261007_01*` runs were made on
 2026-10-30 with the clock still set to Oct 7 (check `date` on the Pi before a
 session).
 
+## 2026-12-06: goalie arm live with the Pico (dodgeball, upright arm, roll calibration)
+
+| Folder | Kicks | Timeouts | Angle sent | Arm in time |
+|---|---|---|---|---|
+| `1_pico_dry` | 6 | 3 | 3 | 1 |
+| `2_chips_rec` (clips in `recordings/live/2026-12-06/1_chips_rec`) | 4 | 0 | 4 | 0 |
+| `3_pico_live_a30` (before the aim fix in b4ed805) | 5 | 0 | 5 | 0 |
+| `4_pico_live_a50` | 5 | 2 | 3 | 0 |
+| `5_pico_live_a75` | 33 | 13 | 19 | 6 |
+| `6_pico_live_a75_ground` | 2 | 0 | 2 | 1 |
+| `7_pico_live_a50_busy`, `8_pico_live_a75_busy` | 2 | 0 | 2 | 0 |
+| `9_pico_live_a90` | 2 | 0 | 2 | 1 |
+
+Hard kicks from 6-8 m: once a prediction was good enough to send, the ball was a median 0.50 s
+from crossing, while the arm needed 0.5-1.2 s. So most angles were sent by the deadline
+rule and arrived late (`docs/images/arm_timing_commits.png`, `tools/timing_chart.py`).
+Timeouts: chips that left a camera's view or went behind the arm, and kicks where
+something other than the ball was tracked. Folders 1-2 ran before the tracker freeze fix
+(d306481), with stalls of up to 2.9 s while the ball was in view.
+
 ## 2026-11-08: left lens refocused, new roll calibration, Pi at ~50-58 pairs/s
 
 | Folder | Kick | Measured | Predicted | Error |
