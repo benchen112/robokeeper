@@ -76,9 +76,19 @@ class ShotCommitterTests(unittest.TestCase):
         self.assertEqual(commit.crossing.model, "airborne")
         self.assertGreaterEqual(i * STEP, 10 * STEP + 0.2 - 1e-9)
 
+    def test_airborne_prediction_under_the_floor_is_never_aimed_at(self):
+        # 2026-12-07: lofted balls predicted at -9.5 m and -3.0 m sent the arm to 60 deg.
+        c = self.committer()
+        frames = ([crossing(0.5, x=0.9, height=-3.0, model="airborne") for _ in range(20)]
+                  + [crossing(0.5, x=-0.4, height=1.0, model="airborne") for _ in range(20)])
+        i, commit = run(c, frames)
+        self.assertGreaterEqual(i, 20)
+        self.assertEqual(commit.angle_deg, -20.0)
+        self.assertTrue(CommitPolicy().plausible(crossing(0.5, height=-3.0)))  # rolling: untouched
+
     def test_airborne_height_must_settle_too(self):
         c = self.committer()
-        rising = [crossing(1.0, height=0.1 * i, model="airborne") for i in range(40)]
+        rising = [crossing(1.0, height=0.05 * i, model="airborne") for i in range(40)]
         _, commit = run(c, rising)
         self.assertEqual(commit.reason, "deadline")
 
