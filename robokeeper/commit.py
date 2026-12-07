@@ -55,14 +55,6 @@ class CommitPolicy:
     min_samples: int = 6          # track points behind the committed prediction
     margin_s: float = 0.12        # latency + slack on top of the arm's travel time
     min_speed_mps: float = 2.0    # ignore slow or stopped balls
-    # Airborne predictions outside this height band are depth noise run through
-    # gravity (2026-12-07: -9.5 m and -3.0 m on lofted balls): never aim at them.
-    min_height_m: float = -0.15   # below a rolling ball's center = under the floor
-    max_height_m: float = 3.0
-
-    def plausible(self, crossing):
-        return (crossing.model != "airborne"
-                or self.min_height_m <= crossing.height_m <= self.max_height_m)
 
 
 @dataclass(frozen=True)
@@ -108,8 +100,6 @@ class ShotCommitter:
         if self.commit is not None or crossing is None:
             return None
         p = self.policy
-        if not p.plausible(crossing):
-            return None
         if not self.history or self.history[-1][1] is not crossing:
             self.history.append((now, crossing))
         if crossing.samples_used < p.min_samples or crossing.speed_mps < p.min_speed_mps:
