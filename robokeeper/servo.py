@@ -8,9 +8,10 @@ the camera).
 The pivot is given in meters: sideways from the camera midpoint and height
 above the ground.
 
-Heights from the provisional calibration are relative to a rolling ball's
-center, i.e. one ball radius above the ground. A rolling ball is aimed at
-that height exactly, since measured heights depend on the rig's tilt.
+Heights are relative to a rolling ball's center, i.e. one ball radius above
+the ground. The predicted crossing height is used whatever the ball model: a
+ball flying flat near the top of its arc is fitted as "rolling" (constant
+height) but crosses well above the ground.
 """
 
 import logging
@@ -25,10 +26,10 @@ def arm_angle_deg(crossing_x_m, crossing_height_m, model, *, pivot_x_m=0.0,
     ``zero``: "down" when 0 degrees hangs straight down from the pivot, "up"
     when it points straight up.
 
-    A ball in the air predicted to cross below the ground has bounced first:
-    aim at a ball on the ground there.
+    A ball predicted to cross below the ground has bounced first: aim at a
+    ball on the ground there. ``model`` is kept for callers; the height decides.
     """
-    target_height = ball_radius_m + (0.0 if model == "rolling" else max(0.0, crossing_height_m))
+    target_height = ball_radius_m + max(0.0, crossing_height_m)
     if zero not in ("down", "up"):
         raise ValueError(f"zero must be 'down' or 'up', not {zero!r}")
     rise = target_height - pivot_height_m
