@@ -52,7 +52,7 @@ class CommitPolicy:
     tolerance_m: float = 0.15     # predictions must agree within this (~0.5 ft)
     settle_s: float = 0.20        # ... for at least this long
     min_predictions: int = 3      # ... over at least this many predictions
-    min_samples: int = 8          # track points behind the committed prediction
+    min_samples: int = 6          # track points behind the committed prediction
     margin_s: float = 0.12        # latency + slack on top of the arm's travel time
     min_speed_mps: float = 2.0    # ignore slow or stopped balls
 
@@ -66,12 +66,18 @@ class Commit:
     move_time_s: float
     crossing: object              # the trajectory.Crossing it was aimed at
 
+    @property
+    def late_by_s(self):
+        """How long after the ball the arm reaches the angle (0 if in time)."""
+        return max(0.0, self.move_time_s - self.time_to_cross_s)
+
     def as_json(self, start):
         c = self.crossing
         return {"angle_deg": round(self.angle_deg, 1), "reason": self.reason,
                 "made_at_s": round(self.made_at_s - start, 4),
                 "time_to_cross_s": round(self.time_to_cross_s, 3),
                 "move_time_s": round(self.move_time_s, 3),
+                "late_by_s": round(self.late_by_s, 3),
                 "x_m": round(c.x_m, 3), "height_m": round(c.height_m, 3), "model": c.model,
                 "x_std_m": round(c.x_std_m, 3), "samples_used": c.samples_used}
 

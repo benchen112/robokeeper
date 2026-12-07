@@ -252,7 +252,7 @@ class LiveKeeper:
     def commit_policy(self):
         a = self.args
         return CommitPolicy(tolerance_m=a.commit_tolerance_ft * 0.3048, settle_s=a.commit_settle_s,
-                            margin_s=a.commit_margin_s)
+                            margin_s=a.commit_margin_s, min_samples=a.commit_min_samples)
 
     def _arm_travel_s(self, angle_deg):
         return move_time_s(angle_deg, self.args.pico_accel, self.args.pico_speed)
@@ -273,6 +273,9 @@ class LiveKeeper:
               f"{timestamp - session.start:6.3f} s, {commit.time_to_cross_s:.3f} s before the crossing "
               f"(arm needs {commit.move_time_s:.3f} s): x {m_ft(commit.crossing.x_m)}, "
               f"height {m_ft(commit.crossing.height_m)}, {commit.crossing.model}", flush=True)
+        if commit.late_by_s > 0:
+            print(f"  >>> LATE by {commit.late_by_s:.3f} s: the arm gets there after the ball "
+                  "(first usable prediction came too close to the crossing)", flush=True)
         try:
             self.pico.move(commit.angle_deg)
         except Exception:  # keep tracking; the run file still records the decision
@@ -641,7 +644,8 @@ async function poll() {
   } else $('live').textContent = '';
   const last = s.history[0];
   const moves = last && last.servo_moves && last.servo_moves.length ? `<br>Servo moved ${last.servo_moves.length}× · first at ${last.servo_moves[0][1]}°, ${last.servo_moves[0][2].toFixed(2)} s before the predicted crossing · final ${last.servo_moves.at(-1)[1]}°` : '';
-  const sent = last && last.commit ? `<br><b>Arm sent to ${last.commit.angle_deg}°</b> (${last.commit.reason}) ${last.commit.time_to_cross_s.toFixed(2)} s before the crossing; it needed ${last.commit.move_time_s.toFixed(2)} s` : (last && 'commit' in last ? '<br><b>No angle sent</b>' : '');
+  const late = c => c.late_by_s > 0 ? ` · <b style="color:#c00">LATE by ${c.late_by_s.toFixed(2)} s</b>` : ' · in time';
+  const sent = last && last.commit ? `<br><b>Arm sent to ${last.commit.angle_deg}°</b> (${last.commit.reason}) ${last.commit.time_to_cross_s.toFixed(2)} s before the crossing; it needed ${last.commit.move_time_s.toFixed(2)} s` + late(last.commit) : (last && 'commit' in last ? '<br><b>No angle sent</b>' : '');
   if (last) $('result').innerHTML = `<b>${last.reason}</b> · ${last.finished_at}<br>` + crossingText(last.crossing) + sent + moves +
      '<br><span class="muted">' + stats(last.stats) + '</span>';
   $('history').innerHTML = s.history.map(h => `<tr><td>${h.finished_at.slice(11)}</td><td>${h.reason}</td>
@@ -842,6 +846,9 @@ def main():
                            "in the air)")
     pico.add_argument("--commit-settle-s", type=float, default=CommitPolicy.settle_s,
                       help="... for this long")
+    pico.add_argument("--commit-min-samples", type=int, default=CommitPolicy.min_samples,
+                      help="Ball positions needed before an angle may be sent; fewer sends "
+                           "sooner but rougher (4 is the least the predictor uses)")
     pico.add_argument("--commit-margin-s", type=float, default=CommitPolicy.margin_s,
                       help="Latest commit = arm travel time + this before the crossing")
     parser.add_argument("--host", default="0.0.0.0")

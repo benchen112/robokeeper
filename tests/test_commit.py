@@ -60,6 +60,13 @@ class ShotCommitterTests(unittest.TestCase):
         # Latest moment: 0.3 s travel + 0.12 s margin before the crossing at 1.0 s.
         self.assertAlmostEqual(commit.time_to_cross_s, 0.42, delta=STEP)
         self.assertEqual(commit.crossing, drift[i])
+        self.assertEqual(commit.late_by_s, 0.0)
+
+    def test_a_late_commit_says_by_how_much(self):
+        c = self.committer()
+        _, commit = run(c, [crossing(0.25, x=0.03 * i) for i in range(10)])
+        self.assertAlmostEqual(commit.late_by_s, 0.3 - commit.time_to_cross_s, 6)
+        self.assertGreater(commit.late_by_s, 0)
 
     def test_model_switch_restarts_the_settle(self):
         c = self.committer()
@@ -116,7 +123,7 @@ class LiveKeeperPicoTests(unittest.TestCase):
                                       arm_zero="up",
                                       servo_limit_deg=72.0, pico_accel=300, pico_speed=360,
                                       commit_tolerance_ft=0.5, commit_settle_s=0.2,
-                                      commit_margin_s=0.12)
+                                      commit_margin_s=0.12, commit_min_samples=6)
         keeper.committer = ShotCommitter(keeper._aim, keeper._arm_travel_s, keeper.commit_policy())
         session = SimpleNamespace(start=0.0, prediction=None)
         for i in range(60):
